@@ -1,0 +1,39 @@
+llm:
+  base_url: "https://openrouter.ai/api/v1"
+  chat_model: "google/gemini-2.0-flash-001"
+  chat_timeout_s: 60
+  max_retries: 5
+  retry_backoff_s: 2.0
+  rpm_limit: 30
+
+processing:
+  batch_size: 20
+  max_workers: 2
+  max_videos_per_channel: 5
+  max_channels_per_run: 20
+  dry_run_videos: 10
+
+transcription:
+  fallback: "skip"
+  languages: ["en", "ru"]
+
+sources:
+  channels_file: "config/sources.yaml"
+  manual_urls_file: "config/manual_urls.txt"
+  topics_file: "config/topics.yaml"
+  prompts_dir: "config/prompts"
+
+cookies:
+  file: "config.local/cookies.txt"
+  default_browser: "vivaldi"
+
+logging:
+  level: "INFO"
+  dir: "logs/app"
+  max_bytes: 10485760
+  backup_count: 7
+
+paths:
+  transcripts_dir: "data/transcripts"
+  digests_dir: "data/digests"
+  state_dir: "data/state"

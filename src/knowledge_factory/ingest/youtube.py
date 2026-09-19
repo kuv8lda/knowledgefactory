@@ -1,0 +1,445 @@
+"""Сбор метаданных и транскриптов с YouTube."""
+from __future__ import annotations
+
+import json
+import logging
+import os
+import re
+import shutil
+import subprocess
+import tempfile
+from dataclasses import dataclass
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any, Iterable, Iterator
+
+from ..core import paths as _paths
+from ..core.config import AppSettings, SourcesYaml, get_settings
+from ..core import storage as _storage
+
+logger = logging.getLogger(__name__)
+
+_VIDEO_ID_RE = re.compile(r"(?:v=|/)([A-Za-z0-9_-]{11})")
+
+
+@dataclass(slots=True)
+class VideoCandidate:
+    url: str
+    video_id: str
+    source_type: str  # "channel" | "manual"
+    source_channel: str = ""
+
+
+@dataclass(slots=True)
+class VideoMetadata:
+    url: str
+    video_id: str
+    title: str
+    channel_name: str = ""
+    duration_s: int | None = None
+    published_at: datetime | None = None
+    thumbnail: str = ""
+
+
+@dataclass(slots=True)
+class VideoWithTranscript:
+    url: str
+    video_id: str
+    transcript: str
+    title: str
+    channel_name: str = ""
+    duration_s: int | None = None
+    published_at: datetime | None = None
+
+
+def extract_video_id(url: str) -> str:
+    m = _VIDEO_ID_RE.search(url)
+    return m.group(1) if m else url.strip()
+
+
+def _proxy_env(settings: AppSettings) -> dict[str, str]:
+    env = os.environ.copy()
+    if settings.https_proxy:
+        env.setdefault("HTTPS_PROXY", settings.https_proxy)
+    if settings.http_proxy:
+        env.setdefault("HTTP_PROXY", settings.http_proxy)
+    return env
+
+
+def _yt_dlp_exe() -> str:
+    exe = shutil.which("yt-dlp")
+    if not exe:
+        logger.warning("yt-dlp не найден в PATH; пробуем просто 'yt-dlp'")
+        return "yt-dlp"
+    return exe
+
+
+def _yt_dlp_base_args(settings: AppSettings) -> list[str]:
+    args = [_yt_dlp_exe(), "--no-warnings"]
+    cookies = settings.cookies.file
+    cookies_path = Path(cookies) if not Path(cookies).is_absolute() else Path(cookies)
+    if not cookies_path.is_absolute():
+        cookies_path = _paths.project_root() / cookies_path
+    if cookies_path.exists():
+        args.extend(["--cookies", str(cookies_path)])
+    return args
+
+
+def _run_yt_dlp(args: list[str], settings: AppSettings, timeout: int = 120) -> tuple[int, str, str]:
+    cmd = _yt_dlp_base_args(settings) + args
+    env = _proxy_env(settings)
+    try:
+        p = subprocess.run(cmd, capture_output=True, text=True, env=env, timeout=timeout)
+        return p.returncode, p.stdout, p.stderr
+    except subprocess.TimeoutExpired:
+        logger.error("yt-dlp timeout %ss для: %s", timeout, " ".join(args)[:200])
+        return 124, "", "timeout"
+    except Exception as e:  # noqa: BLE001
+        logger.error("yt-dlp subprocess error: %s", e)
+        return 1, "", str(e)
+
+
+def _yt_dlp_base_args_with_cookies_attempts(settings: AppSettings) -> list[list[str]]:
+    """Возвращает 1-2 варианта базовых аргументов: обычный + с cookies.txt если не попал."""
+    base1 = _yt_dlp_base_args(settings)
+    attempts = [base1]
+    # Если файл cookies не добавляли, но есть cookies в data/cache — пробуем и его
+    legacy_cookies = _paths.project_root() / "data" / "cache" / "cookies.txt"
+    cfg_cookies = settings.cookies.file
+    cfg_path = Path(cfg_cookies)
+    if not cfg_path.is_absolute():
+        cfg_path = _paths.project_root() / cfg_path
+    if legacy_cookies.exists() and str(legacy_cookies.resolve()) != str(cfg_path.resolve()):
+        alt = [_yt_dlp_exe(), "--no-warnings", "--cookies", str(legacy_cookies)]
+        attempts.append(alt)
+    #  Дедуп по строковому представлению
+    seen: set[str] = set()
+    uniq: list[list[str]] = []
+    for a in attempts:
+        key = " ".join(a)
+        if key in seen:
+            continue
+        seen.add(key)
+        uniq.append(a)
+    return uniq
+
+
+def run_yt_dlp_retries(args: list[str], settings: AppSettings, timeout: int = 120) -> tuple[int, str, str]:
+    last_rc, last_out, last_err = 1, "", ""
+    for base in _yt_dlp_base_args_with_cookies_attempts(settings):
+        cmd = base + args
+        env = _proxy_env(settings)
+        try:
+            p = subprocess.run(cmd, capture_output=True, text=True, env=env, timeout=timeout)
+            if p.returncode == 0:
+                return p.returncode, p.stdout, p.stderr
+            last_rc, last_out, last_err = p.returncode, p.stdout, p.stderr
+        except subprocess.TimeoutExpired:
+            last_rc, last_out, last_err = 124, "", "timeout"
+        except Exception as e:  # noqa: BLE001
+            last_rc, last_out, last_err = 1, "", str(e)
+    return last_rc, last_out, last_err
+
+
+def _coerce_published_at(raw: Any) -> datetime | None:
+    if raw is None:
+        return None
+    if isinstance(raw, datetime):
+        return raw.astimezone(timezone.utc) if raw.tzinfo else raw.replace(tzinfo=timezone.utc)
+    if isinstance(raw, (int, float)):
+        try:
+            return datetime.fromtimestamp(float(raw), tz=timezone.utc)
+        except Exception:
+            return None
+    if isinstance(raw, str):
+        s = raw.strip()
+        for fmt in ("%Y%m%d", "%Y-%m-%d", "%Y-%m-%dT%H:%M:%SZ", "%Y-%m-%d %H:%M:%S"):
+            try:
+                d = datetime.strptime(s, fmt)
+                return d.replace(tzinfo=timezone.utc)
+            except Exception:
+                continue
+        try:
+            return datetime.fromisoformat(s.replace("Z", "+00:00")).astimezone(timezone.utc)
+        except Exception:
+            pass
+    return None
+
+
+# --- Метаданные ---
+
+def get_video_metadata(url: str, settings: AppSettings | None = None) -> VideoMetadata | None:
+    settings = settings or get_settings()
+    video_id = extract_video_id(url)
+    rc, out, err = run_yt_dlp_retries(
+        ["--dump-json", "--skip-download", "--no-playlist", url],
+        settings,
+        timeout=120,
+    )
+    if rc != 0:
+        logger.warning("Не удалось получить метаданные для %s: %s", url, err[:200])
+        return None
+    first = (out or "").splitlines()[:1]
+    if not first:
+        return None
+    try:
+        meta = json.loads(first[0])
+    except Exception as e:
+        logger.error("Ошибка парсинга yt-dlp --dump-json для %s: %s", url, e)
+        return None
+    title = str(meta.get("title") or f"Video {video_id}").strip()
+    channel_name = str(meta.get("channel") or meta.get("uploader") or "").strip()
+    duration_s = meta.get("duration")
+    try:
+        if duration_s is not None:
+            duration_s = int(duration_s)
+    except Exception:
+        duration_s = None
+    # yt-dlp возвращает upload_date как "YYYYMMDD" или epoch timestamp
+    published_raw = meta.get("release_timestamp") or meta.get("timestamp") or meta.get("upload_date")
+    published_at = _coerce_published_at(published_raw)
+    thumbnail = str(meta.get("thumbnail") or "")
+    return VideoMetadata(
+        url=url,
+        video_id=video_id,
+        title=title,
+        channel_name=channel_name,
+        duration_s=duration_s,
+        published_at=published_at,
+        thumbnail=thumbnail,
+    )
+
+
+# --- Транскрипты ---
+
+def _fetch_transcript_youtube_api(video_id: str, languages: list[str]) -> str:
+    try:
+        from youtube_transcript_api import YouTubeTranscriptApi  # type: ignore
+        from youtube_transcript_api.formatters import TextFormatter  # type: ignore
+    except Exception as e:
+        logger.debug("youtube-transcript-api не доступен: %s", e)
+        return ""
+    try:
+        api = YouTubeTranscriptApi()
+        segments = api.fetch(video_id, languages=languages)
+        formatter = TextFormatter()
+        text = formatter.format_transcript(segments)
+        return text.strip()
+    except Exception as e:
+        logger.info("youtube-transcript-api не дал результат для %s: %s", video_id, e)
+        return ""
+
+
+def _parse_vtt_text(path: Path) -> str:
+    if not path.exists():
+        return ""
+    try:
+        from youtube_transcript_api.formatters import TextFormatter  # type: ignore
+    except Exception:
+        TextFormatter = None  # type: ignore
+    text_lines: list[str] = []
+    try:
+        raw = path.read_text(encoding="utf-8", errors="ignore")
+    except Exception:
+        return ""
+    if raw.lower().endswith(".json3") or raw.strip().startswith("{"):
+        try:
+            data = json.loads(raw)
+            events = data.get("events") or []
+            for ev in events:
+                segs = ev.get("segs") or []
+                for s in segs:
+                    t = s.get("utf8") or ""
+                    t = t.replace("\n", " ").strip()
+                    if t:
+                        text_lines.append(t)
+            return " ".join(text_lines).strip()
+        except Exception:
+            pass
+    # VTT или plain
+    in_cue = False
+    for line in raw.splitlines():
+        s = line.rstrip()
+        if not s:
+            in_cue = False
+            continue
+        if s.startswith("WEBVTT"):
+            continue
+        if "-->" in s:
+            in_cue = True
+            continue
+        if in_cue:
+            cleaned = re.sub(r"<[^>]+>", "", s).strip()
+            if cleaned:
+                text_lines.append(cleaned)
+    return " ".join(text_lines).strip()
+
+
+def _fetch_transcript_ytdlp(video_id: str, url: str, languages: list[str], settings: AppSettings) -> str:
+    with tempfile.TemporaryDirectory(prefix="kf_yt_") as tmp:
+        tmp_path = Path(tmp)
+        out_tmpl = str(tmp_path / f"{video_id}.%(ext)s")
+        sub_langs = ",".join(languages) if languages else "en,ru"
+        rc, _out, err = run_yt_dlp_retries(
+            [
+                "--write-subs",
+                "--write-auto-subs",
+                "--sub-langs", sub_langs,
+                "--sub-format", "vtt/best",
+                "--skip-download",
+                "-o", out_tmpl,
+                "--no-playlist",
+                url,
+            ],
+            settings,
+            timeout=300,
+        )
+        if rc != 0:
+            logger.debug("yt-dlp subs не скачаны для %s: %s", video_id, err[:200])
+            return ""
+        candidates = sorted(tmp_path.glob(f"{video_id}*"))
+        # Ищем файлы субтитров: предпочитаем .vtt / .json3
+        sub_files = [p for p in candidates if p.suffix.lower() in (".vtt", ".json3", ".srt", ".ttml")]
+        # Предпочитаем оригинальные (не .ru.en.)
+        sub_files.sort(key=lambda p: (p.suffix.lower() != ".vtt", len(p.suffixes)))
+        for p in sub_files:
+            text = _parse_vtt_text(p)
+            if text and len(text) > 100:
+                return text
+        return ""
+
+
+def fetch_transcript(
+    url: str,
+    settings: AppSettings | None = None,
+) -> str:
+    """Получаем транскрипт: youtube-transcript-api → yt-dlp субтитры.
+
+    Если ничего нет — возвращаем пустую строку. Pipeline решает, что делать дальше.
+    """
+    settings = settings or get_settings()
+    video_id = extract_video_id(url)
+    languages = list(settings.transcription.languages) or ["en", "ru"]
+
+    text = _fetch_transcript_youtube_api(video_id, languages)
+    if text and len(text) >= 100:
+        logger.info("Транскрипт youtube-transcript-api: %s (%d симв)", video_id, len(text))
+        return text
+
+    text2 = _fetch_transcript_ytdlp(video_id, url, languages, settings)
+    if text2 and len(text2) >= 100:
+        logger.info("Транскрипт yt-dlp subs: %s (%d симв)", video_id, len(text2))
+        return text2
+
+    logger.info("Субтитры отсутствуют для %s", url)
+    return (text or text2 or "").strip()
+
+
+# --- Сбор списка видео ---
+
+def fetch_channel_videos(channel_url_or_id: str, max_videos: int, settings: AppSettings | None = None) -> list[str]:
+    settings = settings or get_settings()
+    target = channel_url_or_id.strip()
+    if not target.startswith("http"):
+        if target.startswith("@"):
+            target = f"https://www.youtube.com/{target}"
+        elif target.startswith("/"):
+            target = f"https://www.youtube.com{target}"
+        else:
+            target = f"https://www.youtube.com/c/{target}"
+    rc, out, err = run_yt_dlp_retries(
+        [
+            "--flat-playlist",
+            "--print", "%(url)s",
+            "--playlist-end", str(max_videos),
+            target,
+        ],
+        settings,
+        timeout=180,
+    )
+    urls: list[str] = []
+    seen: set[str] = set()
+    for line in (out or "").splitlines():
+        u = line.strip()
+        if not u.startswith("http"):
+            continue
+        if u in seen:
+            continue
+        seen.add(u)
+        urls.append(u)
+        if len(urls) >= max_videos:
+            break
+    if not urls:
+        logger.warning("Не удалось получить видео с канала %s: %s", channel_url_or_id, err[:200])
+    return urls[:max_videos]
+
+
+def iter_channel_videos(settings: AppSettings | None = None) -> Iterator[VideoCandidate]:
+    """Видео с каналов из sources.yaml (не ручные URL)."""
+    settings = settings or get_settings()
+    src: SourcesYaml = settings.load_sources_yaml()
+    channels = list(src.youtube_channels or [])
+    channels_limit = settings.processing.max_channels_per_run or len(channels)
+    channels = channels[:channels_limit]
+    max_per_channel = settings.processing.max_videos_per_channel or 5
+    for ch in channels:
+        try:
+            urls = fetch_channel_videos(ch, max_per_channel, settings)
+        except Exception as e:  # noqa: BLE001
+            logger.error("Ошибка сбора канала %s: %s", ch, e)
+            urls = []
+        for u in urls:
+            vid = extract_video_id(u)
+            yield VideoCandidate(url=u, video_id=vid, source_type="channel", source_channel=ch)
+
+
+def iter_manual_videos(settings: AppSettings | None = None) -> Iterator[VideoCandidate]:
+    """Отдельные видео из config/manual_urls.txt."""
+    settings = settings or get_settings()
+    urls = settings.load_manual_urls()
+    for u in urls:
+        vid = extract_video_id(u)
+        yield VideoCandidate(url=u, video_id=vid, source_type="manual", source_channel="")
+
+
+def iter_all_videos(settings: AppSettings | None = None) -> Iterator[VideoCandidate]:
+    settings = settings or get_settings()
+    seen_ids: set[str] = set()
+    # Сначала manual (они в приоритете — пользователь выбрал явно)
+    for c in iter_manual_videos(settings):
+        if c.video_id in seen_ids:
+            continue
+        seen_ids.add(c.video_id)
+        yield c
+    for c in iter_channel_videos(settings):
+        if c.video_id in seen_ids:
+            continue
+        seen_ids.add(c.video_id)
+        yield c
+
+
+def dedupe_processed(candidates: Iterable[VideoCandidate]) -> list[VideoCandidate]:
+    processed_shas: set[str] = _storage.load_processed()
+    out: list[VideoCandidate] = []
+    for c in candidates:
+        sha = _storage.url_sha256(c.url)
+        if sha in processed_shas:
+            continue
+        out.append(c)
+    logger.info("Кандидатов после dedupe: %d (processed в базе %d)", len(out), len(processed_shas))
+    return out
+
+
+__all__ = [
+    "VideoCandidate",
+    "VideoMetadata",
+    "VideoWithTranscript",
+    "extract_video_id",
+    "get_video_metadata",
+    "fetch_transcript",
+    "fetch_channel_videos",
+    "iter_channel_videos",
+    "iter_manual_videos",
+    "iter_all_videos",
+    "dedupe_processed",
+]

@@ -1,0 +1,54 @@
+# Secrets and local config
+config.local/
+.env
+.env.*
+!.env.example
+
+# Application data and runtime state
+data/
+logs/
+
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+*.egg-info/
+.eggs/
+*.egg
+dist/
+build/
+
+# Virtual environments
+.venv/
+venv/
+env/
+ENV/
+
+# Testing and static analysis cache
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.cache/
+
+# Databases
+*.db
+*.sqlite
+*.sqlite3
+
+# IDE
+.idea/
+.vscode/
+*.swp
+*.swo
+*~
+
+# OS
+.DS_Store
+Thumbs.db
+
+# uv
+uv.lock.bak
+
+# backups
+backups/
