@@ -114,7 +114,9 @@ def _normalized_row(raw: str, channel: str) -> dict[str, Any] | None:
     }
 
 
-def collect_channel(channel: str, output: Path, *, timeout: int) -> dict[str, Any]:
+def collect_channel(
+    channel: str, output: Path, *, timeout: int, lock_fd: int | None = None
+) -> dict[str, Any]:
     """Spool one subprocess to disk; never accumulate a channel's stdout in RAM."""
     key = hashlib.sha256(channel.encode()).hexdigest()
     artifact = output / f"{key}.jsonl"
@@ -159,6 +161,8 @@ def collect_channel(channel: str, output: Path, *, timeout: int) -> dict[str, An
                 env={"PATH": os.defpath, "HOME": "/nonexistent", "LANG": "C.UTF-8"},
                 text=True,
                 check=False,
+                # Keep the run locked even if the collector dies before this child.
+                pass_fds=() if lock_fd is None else (lock_fd,),
             )
             exit_code = result.returncode
         except subprocess.TimeoutExpired:
@@ -192,7 +196,7 @@ def collect_channel(channel: str, output: Path, *, timeout: int) -> dict[str, An
     }
 
 
-def _build_locked(channels: list[str], output: Path, timeout: int) -> dict[str, Any]:
+def _build_locked(channels: list[str], output: Path, timeout: int, lock_fd: int) -> dict[str, Any]:
     fingerprint = hashlib.sha256(json.dumps([_FORMAT_VERSION, channels]).encode()).hexdigest()
     checkpoint = output / "checkpoint.json"
     if checkpoint.exists():
@@ -216,7 +220,7 @@ def _build_locked(channels: list[str], output: Path, timeout: int) -> dict[str, 
         ):
             result = existing
         else:
-            result = collect_channel(channel, output, timeout=timeout)
+            result = collect_channel(channel, output, timeout=timeout, lock_fd=lock_fd)
             state["channels"][channel] = result
             _save_json(checkpoint, state)
         results.append(result)
@@ -271,7 +275,7 @@ def build_manifest(channels: list[str], output: Path, *, timeout: int = 1800) ->
             fcntl.flock(lock.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError as exc:
             raise RuntimeError("another manifest collector is running") from exc
-        return _build_locked(channels, output, timeout)
+        return _build_locked(channels, output, timeout, lock.fileno())
 
 
 def main(argv: list[str] | None = None) -> int:

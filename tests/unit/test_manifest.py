@@ -340,9 +340,14 @@ def test_live_child_keeps_lock_after_collector_sigkill(monkeypatch: Any, tmp_pat
         parent.settimeout(10)
         process = subprocess.Popen(
             [
-                sys.executable, "-I", "-c", script,
+                sys.executable,
+                "-I",
+                "-c",
+                script,
                 str(Path(__file__).resolve().parents[2] / "src"),
-                str(tmp_path), str(child.fileno()), CHANNEL_A,
+                str(tmp_path),
+                str(child.fileno()),
+                CHANNEL_A,
             ],
             pass_fds=(child.fileno(),),
             stdout=subprocess.DEVNULL,
@@ -430,9 +435,7 @@ def test_cli_returns_zero_and_summary_for_complete_manifest(
         [(row(), 0), (row() + row("lmnopqrstuv", upload_date=None), 0)],
         calls,
     )
-    assert api().main(
-        ["--sources", str(source), "--output", str(output), "--timeout", "17"]
-    ) == 0
+    assert api().main(["--sources", str(source), "--output", str(output), "--timeout", "17"]) == 0
     captured = capsys.readouterr()
     assert captured.err == ""
     assert json.loads(captured.out.splitlines()[-1]) == {
