@@ -102,6 +102,15 @@ def test_fetch_preserves_raw_and_original_cue_times(tmp_path, monkeypatch, suffi
     assert got.cues == (youtube.TranscriptCue(0, 1.0, 3.0, "fresh & clear"),)
 
 
+@pytest.mark.parametrize("second_start,expected", [(2, ["repeat", "again"]), (4, ["repeat", "repeat again"])])
+def test_rolling_dedup_does_not_remove_later_spoken_repetition(second_start, expected):
+    raw = (
+        "WEBVTT\n\n00:00:01.000 --> 00:00:03.000\nrepeat\n\n"
+        f"00:00:0{second_start}.000 --> 00:00:05.000\nrepeat again\n"
+    )
+    assert [cue.text for cue in youtube._parse_subtitle_cues(raw)] == expected
+
+
 def test_failed_download_is_not_no_subtitles(monkeypatch):
     monkeypatch.setattr(youtube, "run_yt_dlp_retries", lambda *a, **k: (1, "", "failure"))
     with pytest.raises(RuntimeError, match="subtitle"):
