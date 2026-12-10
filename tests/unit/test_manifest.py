@@ -104,6 +104,69 @@ def paused_collector(output: Path) -> Iterator[subprocess.Popen[str]]:
             process.communicate(timeout=10)
 
 
+@pytest.mark.parametrize(
+    "text,code,window,complete,error",
+    [
+        (row(), 0, None, True, None),
+        ("", 0, None, True, None),
+        (row(), 0, 5, False, None),
+        (row(), 1, None, False, "exit_code=1"),
+        (row() + "bad json\n", 0, None, False, "invalid_rows=1"),
+        ("", 1, None, False, "exit_code=1"),
+    ],
+)
+def test_fresh_scan_result_contract(monkeypatch, tmp_path, text, code, window, complete, error):
+    calls = []
+    fake_runner(monkeypatch, [(text, code)], calls)
+    with api().scan_channel_inventory(CHANNEL_A, tmp_path, window_size=window) as result:
+        assert isinstance(result, api().ScanResult)
+        assert result.is_complete is complete
+        assert result.window_size == window
+        assert result.error == error
+        assert list(result.video_ids) == (["abcdefghijk"] if text.startswith("{") else [])
+        command, options = calls[0]
+        assert options["pass_fds"]
+        if window is None:
+            assert "--playlist-end" not in command
+        else:
+            assert command[command.index("--playlist-end") + 1] == str(window)
+    assert not list(tmp_path.glob("scan-*"))
+
+
+def test_inventory_scan_is_fresh_and_serialized(monkeypatch, tmp_path):
+    calls = []
+    fake_runner(monkeypatch, [(row(), 0), (row("lmnopqrstuv"), 0)], calls)
+    with api().scan_channel_inventory(CHANNEL_A, tmp_path) as first:
+        assert list(first.video_ids) == ["abcdefghijk"]
+        with pytest.raises(RuntimeError, match="another.*collector"):
+            with api().scan_channel_inventory(CHANNEL_A, tmp_path):
+                pytest.fail("overlapping scans must not start")
+    with api().scan_channel_inventory(CHANNEL_A, tmp_path) as second:
+        assert list(second.video_ids) == ["lmnopqrstuv"]
+    assert len(calls) == 2
+    assert api().channel_fingerprint(CHANNEL_A) == api().channel_fingerprint(CHANNEL_A)
+    assert api().channel_fingerprint(CHANNEL_A) != api().channel_fingerprint(CHANNEL_B)
+
+
+def test_inventory_timeout_is_incomplete(monkeypatch, tmp_path):
+    def timeout(command, **options):
+        options["stdout"].write(row())
+        raise subprocess.TimeoutExpired(command, 1)
+
+    monkeypatch.setattr(api().subprocess, "run", timeout)
+    with api().scan_channel_inventory(CHANNEL_A, tmp_path, timeout=1) as result:
+        assert not result.is_complete
+        assert result.error == "timeout"
+        assert list(result.video_ids) == ["abcdefghijk"]
+
+
+@pytest.mark.parametrize("window", [0, -1])
+def test_inventory_rejects_invalid_window(tmp_path, window):
+    with pytest.raises(ValueError, match="window"):
+        with api().scan_channel_inventory(CHANNEL_A, tmp_path, window_size=window):
+            pytest.fail("invalid window accepted")
+
+
 def test_load_channels_deduplicates_and_preserves_order(tmp_path: Path) -> None:
     source = tmp_path / "sources.yaml"
     source.write_text(

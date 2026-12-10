@@ -7,7 +7,7 @@ import pytest
 
 from knowledge_factory import __main__ as cli
 from knowledge_factory.core import storage
-from knowledge_factory.core.config import AppSettings
+from knowledge_factory.core.config import AppSettings, SourcesYaml
 from knowledge_factory.core.sqlite_store import LostLeaseError, SQLiteStore
 from knowledge_factory.ingest import youtube
 
@@ -25,6 +25,8 @@ def configure(monkeypatch):
         "https://www.youtube.com/watch?v=abcdefghijk", "abcdefghijk", "channel", "alpha"
     )
     monkeypatch.setattr(youtube, "iter_all_videos", lambda settings: iter([candidate]))
+    monkeypatch.setattr(youtube, "iter_manual_videos", lambda settings: iter([candidate]))
+    monkeypatch.setattr(AppSettings, "load_sources_yaml", lambda self: SourcesYaml())
     monkeypatch.setattr(
         youtube,
         "get_video_metadata",
@@ -128,6 +130,97 @@ def test_failed_download_is_not_no_subtitles(monkeypatch):
     monkeypatch.setattr(youtube, "run_yt_dlp_retries", lambda *a, **k: (1, "", "failure"))
     with pytest.raises(RuntimeError, match="subtitle"):
         youtube.fetch_cued_transcript("https://www.youtube.com/watch?v=abcdefghijk", AppSettings())
+
+
+def test_queue_scans_all_ids_without_playlist_order_assumption(tmp_path, monkeypatch):
+    import json
+    import subprocess
+
+    from knowledge_factory.ingest import manifest
+
+    channel = "https://www.youtube.com/@alpha"
+    monkeypatch.setattr(
+        AppSettings, "load_sources_yaml", lambda self: SourcesYaml(youtube_channels=[channel])
+    )
+    monkeypatch.setattr(youtube, "iter_manual_videos", lambda settings: iter([]))
+    legacy = Mock(side_effect=AssertionError("legacy capped scan must not run"))
+    monkeypatch.setattr(youtube, "iter_all_videos", legacy)
+    monkeypatch.setattr(youtube, "fetch_channel_videos", legacy)
+    outputs = [(["abcdefghijk"], 0), (["abcdefghijk", "lmnopqrstuv"], 0), (["wxyzABCDEFG"], 1)]
+
+    def run(command, **options):
+        ids, code = outputs.pop(0)
+        for video_id in ids:
+            options["stdout"].write(json.dumps({"id": video_id}) + "\n")
+        return subprocess.CompletedProcess(command, code)
+
+    monkeypatch.setattr(manifest.subprocess, "run", run)
+    with SQLiteStore(tmp_path / "queue.sqlite3") as db:
+        monkeypatch.setattr(db, "claim", lambda *a, **k: None)
+        settings = AppSettings()
+        assert list(cli._iter_videos_for_run(settings, queue=db)) == []
+        fp = manifest.channel_fingerprint(channel)
+        assert db.get_channel_watermark(channel, fp)["cursor"] == "abcdefghijk"
+        assert list(cli._iter_videos_for_run(settings, queue=db)) == []
+        assert db.count() == 2  # Old ID first must not hide the new ID after it.
+        before = db.get_channel_watermark(channel, fp)
+        assert list(cli._iter_videos_for_run(settings, queue=db)) == []
+        assert db.count() == 3  # Valid partial rows are still queued.
+        after = db.get_channel_watermark(channel, fp)
+        assert after["cursor"] == before["cursor"]
+        assert after["last_complete_at"] == before["last_complete_at"]
+    legacy.assert_not_called()
+
+
+def test_queue_window_and_fingerprint_change_never_claim_complete(tmp_path, monkeypatch):
+    from contextlib import contextmanager
+
+    from knowledge_factory.ingest import manifest
+
+    channel = "https://www.youtube.com/@alpha"
+    monkeypatch.setattr(
+        AppSettings, "load_sources_yaml", lambda self: SourcesYaml(youtube_channels=[channel])
+    )
+    monkeypatch.setattr(youtube, "iter_manual_videos", lambda settings: iter([]))
+    calls = []
+
+    @contextmanager
+    def scan(source, output, *, window_size=None):
+        calls.append((source, window_size))
+        yield manifest.ScanResult(iter(["lmnopqrstuv"]), False, window_size, None)
+
+    monkeypatch.setattr(manifest, "scan_channel_inventory", scan)
+    monkeypatch.setattr(manifest, "channel_fingerprint", lambda source: "new-fingerprint")
+    with SQLiteStore(tmp_path / "queue.sqlite3") as db:
+        db.checkpoint_channel_scan(
+            channel,
+            "old-fingerprint",
+            ["abcdefghijk"],
+            complete=True,
+            cursor="abcdefghijk",
+            now=100,
+        )
+        monkeypatch.setattr(db, "claim", lambda *a, **k: None)
+        assert list(cli._iter_videos_for_run(AppSettings(), queue=db, scan_window=5)) == []
+        assert calls == [(channel, 5)]
+        assert db.count() == 2
+        assert db.get_channel_watermark(channel, "old-fingerprint") is None
+        marker = db.get_channel_watermark(channel, "new-fingerprint")
+        assert marker["cursor"] is None
+        assert marker["last_complete_at"] is None
+
+
+def test_fetch_only_cli_accepts_explicit_scan_window(tmp_path, monkeypatch):
+    monkeypatch.setattr(cli._paths, "state_dir", lambda: tmp_path)
+    monkeypatch.setattr(cli, "_setup_logger_if_needed", lambda *args: None)
+    monkeypatch.setattr("knowledge_factory.core.config.get_settings", lambda: AppSettings())
+    run = Mock(return_value=iter([]))
+    monkeypatch.setattr(cli, "_iter_videos_for_run", run)
+    args = cli._build_parser().parse_args(
+        ["run", "--fetch-only", "--scan-window", "5", "--limit", "1"]
+    )
+    assert args.func(args) == 0
+    assert run.call_args.kwargs["scan_window"] == 5
 
 
 def test_fetch_only_cli_does_not_invoke_legacy_pipeline(tmp_path, monkeypatch):
