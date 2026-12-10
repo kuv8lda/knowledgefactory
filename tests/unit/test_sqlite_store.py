@@ -4,6 +4,9 @@ from __future__ import annotations
 
 import importlib
 import sqlite3
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import closing
+from threading import Barrier, Event
 from pathlib import Path
 from typing import Any
 
@@ -28,7 +31,7 @@ def test_five_tables_and_reopen_preserve_work(tmp_path: Path) -> None:
         assert item["source_channel"] == "alpha"
         assert item["payload"] == {"transcript_sha256": "hash"}
         assert item["lease_owner"] is None
-    with sqlite3.connect(path) as conn:
+    with closing(sqlite3.connect(path)) as conn, conn:
         tables = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
         assert {"queue", "channel_watermarks", "cues", "mechanisms", "evidence"} <= tables
         assert conn.execute("PRAGMA user_version").fetchone()[0] == 1
@@ -68,7 +71,7 @@ def test_uncertain_external_submission_is_not_claimed(tmp_path: Path, state: str
     path = tmp_path / "queue.sqlite3"
     with store(path) as db:
         db.enqueue("abcdefghijk")
-    with sqlite3.connect(path) as conn:
+    with closing(sqlite3.connect(path)) as conn, conn:
         conn.execute("UPDATE queue SET external_state=?", (state,))
     with store(path) as db:
         assert db.claim("worker", now=100, lease_seconds=10) is None
@@ -100,12 +103,11 @@ def test_active_lease_blocks_other_items(tmp_path: Path) -> None:
 
 def test_unknown_schema_version_is_not_overwritten(tmp_path: Path) -> None:
     path = tmp_path / "queue.sqlite3"
-    with sqlite3.connect(path) as conn:
+    with closing(sqlite3.connect(path)) as conn, conn:
         conn.execute("PRAGMA user_version=99")
-    with pytest.raises(ValueError, match="version"):
-        with store(path):
-            pass
-    with sqlite3.connect(path) as conn:
+    with pytest.raises(ValueError, match="version"), store(path):
+        pass
+    with closing(sqlite3.connect(path)) as conn, conn:
         assert conn.execute("PRAGMA user_version").fetchone()[0] == 99
         assert conn.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall() == []
 
@@ -114,7 +116,7 @@ def test_cue_revision_foreign_key_and_timing_constraints(tmp_path: Path) -> None
     path = tmp_path / "queue.sqlite3"
     with store(path) as db:
         db.enqueue("abcdefghijk")
-    with sqlite3.connect(path) as conn:
+    with closing(sqlite3.connect(path)) as conn, conn:
         conn.execute("PRAGMA foreign_keys=ON")
         conn.execute("INSERT INTO mechanisms(id, statement) VALUES ('m', 'mechanism')")
         conn.execute(
@@ -135,3 +137,83 @@ def test_cue_revision_foreign_key_and_timing_constraints(tmp_path: Path) -> None
             "INSERT INTO evidence(mechanism_id, video_id, transcript_sha256, cue_index, quote) "
             "VALUES ('m', 'abcdefghijk', 'hash-a', 0, 'quote')"
         )
+
+
+@pytest.mark.parametrize("operation", ["claim", "checkpoint", "retry"])
+def test_lease_clock_is_sampled_after_write_lock(
+    tmp_path: Path, monkeypatch: Any, operation: str,
+) -> None:
+    module = importlib.import_module("knowledge_factory.core.sqlite_store")
+    clock = [100.0]
+    monkeypatch.setattr(module.time, "time", lambda: clock[0])
+    path = tmp_path / "queue.sqlite3"
+    locked, waiting = Event(), Event()
+
+    def hold_lock() -> None:
+        with closing(sqlite3.connect(path)) as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            locked.set()
+            assert waiting.wait(5)
+            # Advance the clock while the caller is acquiring its write lock.
+            clock[0] = 200.0
+            conn.commit()
+
+    with store(path) as db, ThreadPoolExecutor(max_workers=1) as executor:
+        db.enqueue("abcdefghijk")
+        claim = None if operation == "claim" else db.claim("worker", lease_seconds=10)
+        future = executor.submit(hold_lock)
+        assert locked.wait(5)
+        db.connection.set_trace_callback(
+            lambda sql: waiting.set() if sql == "BEGIN IMMEDIATE" else None
+        )
+        try:
+            if operation == "claim":
+                assert db.claim("worker", lease_seconds=10) is not None
+                assert db.get("abcdefghijk")["lease_until"] == 210.0
+            else:
+                with pytest.raises(module.LostLeaseError):
+                    if operation == "checkpoint":
+                        db.checkpoint(claim, "fetched", {})
+                    else:
+                        db.retry(claim, "temporary")
+                assert db.get("abcdefghijk")["status"] == "pending"
+        finally:
+            waiting.set()
+            future.result(timeout=5)
+
+
+def test_transient_wal_busy_is_retried(tmp_path: Path, monkeypatch: Any) -> None:
+    original_connect = sqlite3.connect
+    failures = [1]
+
+    class BusyConnection(sqlite3.Connection):
+        def execute(self, sql: str, parameters: Any = ()) -> sqlite3.Cursor:
+            if sql == "PRAGMA journal_mode=WAL" and failures[0]:
+                failures[0] -= 1
+                error = sqlite3.OperationalError("database is locked")
+                error.sqlite_errorcode = sqlite3.SQLITE_BUSY
+                raise error
+            return super().execute(sql, parameters)
+
+    def connect(*args: Any, **kwargs: Any) -> sqlite3.Connection:
+        return original_connect(*args, factory=BusyConnection, **kwargs)
+
+    monkeypatch.setattr(sqlite3, "connect", connect)
+    with store(tmp_path / "queue.sqlite3") as db:
+        db.enqueue("abcdefghijk")
+        assert db.count() == 1
+    assert failures == [0]
+
+
+def test_concurrent_fresh_initialization(tmp_path: Path) -> None:
+    path = tmp_path / "queue.sqlite3"
+    barrier = Barrier(8)
+
+    def open_store(_: int) -> int:
+        barrier.wait(timeout=10)
+        with store(path) as db:
+            db.enqueue("abcdefghijk")
+            return db.count()
+
+    with ThreadPoolExecutor(max_workers=8) as executor:
+        assert list(executor.map(open_store, range(8))) == [1] * 8
