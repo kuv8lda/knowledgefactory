@@ -16,6 +16,9 @@ import re
 import subprocess
 import sys
 import tempfile
+from collections.abc import Generator, Iterator
+from contextlib import contextmanager
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -115,7 +118,12 @@ def _normalized_row(raw: str, channel: str) -> dict[str, Any] | None:
 
 
 def collect_channel(
-    channel: str, output: Path, *, timeout: int, lock_fd: int | None = None
+    channel: str,
+    output: Path,
+    *,
+    timeout: int,
+    lock_fd: int | None = None,
+    window_size: int | None = None,
 ) -> dict[str, Any]:
     """Spool one subprocess to disk; never accumulate a channel's stdout in RAM."""
     key = hashlib.sha256(channel.encode()).hexdigest()
@@ -146,6 +154,10 @@ def collect_channel(
         "--",
         channel,
     ]
+    if window_size is not None:
+        if window_size <= 0:
+            raise ValueError("window_size must be positive")
+        command[-2:-2] = ["--playlist-end", str(window_size)]
     timed_out = False
     error: str | None = None
     with (
@@ -194,6 +206,74 @@ def collect_channel(
         "sha256": _sha256(artifact),
         "stderr": errors.name,
     }
+
+
+@dataclass(frozen=True)
+class ScanResult:
+    """Consume video_ids inside the scan context; it streams a local artifact."""
+
+    video_ids: Iterator[str]
+    is_complete: bool
+    window_size: int | None
+    error: str | None
+
+
+def channel_fingerprint(channel: str) -> str:
+    """Bind a watermark to one source and this scanner contract, not its window."""
+    return hashlib.sha256(
+        json.dumps([_FORMAT_VERSION, "inventory-v1", channel]).encode()
+    ).hexdigest()
+
+
+def _inventory_ids(artifact: Path, channel: str) -> Generator[str, None, None]:
+    with artifact.open(encoding="utf-8") as stream:
+        for raw in stream:
+            item = _normalized_row(raw, channel)
+            if item is not None:
+                yield item["video_id"]
+
+
+@contextmanager
+def scan_channel_inventory(
+    channel: str,
+    output: Path,
+    *,
+    window_size: int | None = None,
+    timeout: int = 1800,
+) -> Iterator[ScanResult]:
+    """Collect a fresh inventory under a lock, never reuse manifest checkpoints.
+
+    The child inherits the lock even if its parent dies. Temporary artifacts are
+    private to this scan and removed on normal exit; no inventory stays in RAM.
+    """
+    channel = _validate_channels([channel])[0]
+    if window_size is not None and window_size <= 0:
+        raise ValueError("window_size must be positive")
+    if timeout <= 0:
+        raise ValueError("timeout must be positive")
+    output.mkdir(parents=True, exist_ok=True)
+    with (output / ".lock").open("a") as lock:
+        try:
+            fcntl.flock(lock.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError as exc:
+            raise RuntimeError("another manifest collector is running") from exc
+        with tempfile.TemporaryDirectory(prefix="scan-", dir=output) as directory:
+            local = Path(directory)
+            result = collect_channel(
+                channel, local, timeout=timeout, lock_fd=lock.fileno(), window_size=window_size
+            )
+            error = result["error"]
+            if error is None and result["exit_code"] != 0:
+                error = f"exit_code={result['exit_code']}"
+            if error is None and result["invalid_rows"]:
+                error = f"invalid_rows={result['invalid_rows']}"
+            ids = _inventory_ids(local / result["artifact"], channel)
+            try:
+                yield ScanResult(
+                    ids, result["status"] == "ok" and window_size is None, window_size, error
+                )
+            finally:
+                ids.close()
 
 
 def _build_locked(channels: list[str], output: Path, timeout: int, lock_fd: int) -> dict[str, Any]:

@@ -217,7 +217,9 @@ def test_queue_completion_gate_and_interleaved_ids(tmp_path, monkeypatch, comple
 
     channel = "https://www.youtube.com/@alpha"
     ids = [] if empty else ["abcdefghijk", "lmnopqrstuv", "wxyzABCDEFG", "HIJKLMNOPQR"]
-    monkeypatch.setattr(AppSettings, "load_sources_yaml", lambda self: SourcesYaml(youtube_channels=[channel]))
+    monkeypatch.setattr(
+        AppSettings, "load_sources_yaml", lambda self: SourcesYaml(youtube_channels=[channel])
+    )
     monkeypatch.setattr(youtube, "iter_manual_videos", lambda settings: iter([]))
 
     @contextmanager
@@ -227,7 +229,14 @@ def test_queue_completion_gate_and_interleaved_ids(tmp_path, monkeypatch, comple
     monkeypatch.setattr(manifest, "scan_channel_inventory", scan)
     with SQLiteStore(tmp_path / "queue.sqlite3") as db:
         fingerprint = manifest.channel_fingerprint(channel)
-        db.checkpoint_channel_scan(channel, fingerprint, ["abcdefghijk", "wxyzABCDEFG"], complete=True, cursor="wxyzABCDEFG", now=100)
+        db.checkpoint_channel_scan(
+            channel,
+            fingerprint,
+            ["abcdefghijk", "wxyzABCDEFG"],
+            complete=True,
+            cursor="wxyzABCDEFG",
+            now=100,
+        )
         before = db.get_channel_watermark(channel, fingerprint)
         checkpoint = Mock(wraps=db.checkpoint_channel_scan)
         monkeypatch.setattr(db, "checkpoint_channel_scan", checkpoint)

@@ -189,6 +189,7 @@ def _iter_videos_for_run(
     limit: int | None = None,
     *,
     queue: Any = None,
+    scan_window: int | None = None,
 ) -> Any:
     """Yield legacy candidates, or durably complete one queue fetch step at a time."""
     if queue is not None:
@@ -197,20 +198,49 @@ def _iter_videos_for_run(
         from uuid import uuid4
 
         from .core.sqlite_store import LostLeaseError
+        from .ingest.manifest import channel_fingerprint, scan_channel_inventory
         from .ingest.youtube import (
             VideoCandidate,
             fetch_cued_transcript,
             get_video_metadata,
-            iter_all_videos,
+            iter_manual_videos,
         )
 
         if limit is not None and limit < 0:
             raise ValueError("limit must be nonnegative")
         if limit == 0:
             return
+        if scan_window is not None and scan_window <= 0:
+            raise ValueError("scan_window must be positive")
         # Do not import legacy processed annotations or untimed transcript files.
-        for candidate in iter_all_videos(settings):
+        for candidate in iter_manual_videos(settings):
             queue.enqueue(candidate.video_id, channel=candidate.source_channel)
+        channels = settings.load_sources_yaml().youtube_channels
+        channel_limit = settings.processing.max_channels_per_run
+        if channel_limit is not None:
+            channels = channels[:channel_limit]
+        for channel in channels:
+            with scan_channel_inventory(
+                channel, queue.path.parent / "channel-scans", window_size=scan_window
+            ) as scan:
+                if scan.is_complete:
+                    from itertools import chain
+
+                    ids = iter(scan.video_ids)
+                    first_id = next(ids, None)
+                    queue.checkpoint_channel_scan(
+                        channel,
+                        channel_fingerprint(channel),
+                        chain(() if first_id is None else (first_id,), ids),
+                        complete=True,
+                        cursor=first_id,
+                    )
+                else:
+                    # A window/error may enqueue valid IDs but cannot touch any watermark.
+                    for video_id in scan.video_ids:
+                        queue.enqueue(video_id, channel=channel)
+                if scan.error:
+                    print(f"[SCAN incomplete] {channel}: {scan.error}", file=sys.stderr)
         owner = f"fetch-{uuid4().hex}"
         attempts = 0
         while limit is None or attempts < limit:
@@ -509,7 +539,9 @@ def _cmd_run(args: argparse.Namespace) -> int:
         from .core.sqlite_store import SQLiteStore
 
         with SQLiteStore(_paths.state_dir() / "queue.sqlite3") as queue:
-            for candidate, _, status in _iter_videos_for_run(settings, limit=limit, queue=queue):
+            for candidate, _, status in _iter_videos_for_run(
+                settings, limit=limit, queue=queue, scan_window=getattr(args, "scan_window", None)
+            ):
                 print(f"[FETCH {status}] {candidate.video_id}")
         return 0
     return _run_pipeline_full(settings, dry_run=False, limit=limit)
@@ -540,6 +572,10 @@ def _build_parser() -> argparse.ArgumentParser:
     sp = sub.add_parser("run", help="Основной пайплайн: ingest → tag → publish")
     sp.add_argument(
         "--limit", type=int, default=None, help="Ограничить количество обрабатываемых видео"
+    )
+    sp.add_argument(
+        "--scan-window", type=int, default=None,
+        help="Fetch-only channel scan window; omitted means a full inventory",
     )
     sp.add_argument(
         "--fetch-only",

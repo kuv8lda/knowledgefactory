@@ -135,8 +135,8 @@ passed **26 tests in 1.25s** (queue-ingest plus SQLiteStore contracts) in constr
 network-disabled Docker. Existing staged runtime changes merged back cleanly;
 working files were not overwritten. The commit hook additionally included the
 updated `.rtt/context.txt` (95 files, generated 2026-12-10 18:15).
-RED commits remain reachable on the active branch. Channel watermarks and
-whole-CLI dry-run side-effect cleanup remain pending. Sprint 0 is not complete.
+At the fetch-only checkpoint, channel watermarks and whole-CLI dry-run cleanup
+were still pending; the closure section below records the final agreed scope.
 
 ## Channel watermark storage slice (2026-12-10)
 
@@ -174,7 +174,97 @@ supply a local iterable, never network operations inside the write transaction.
   nonempty complete scans with an unchanged fingerprint, and a policy for empty
   channel/fingerprint strings. No scanner validation policy is claimed here.
 
-Scan integration remains a separate TDD slice. The bounded legacy channel loader
+Scan integration was deferred from this storage checkpoint and is completed below. The bounded legacy channel loader
 cannot establish completeness and is not granted watermark advancement. A cursor
 alone also does not prove that a remote playlist retains stable ordering: the
 integration must not silently drop unseen IDs merely because an old ID reappears.
+
+## Final scan integration and Sprint 0 closure (2026-12-10)
+
+Sprint 0 is complete in the final scope explicitly accepted by the owner:
+manifest evidence, durable sequential queue/fenced step leases, cue-aware fetch,
+and honest channel watermarks. No additional Sprint 0 slices are planned. The
+next work is Sprint 1 measurement on 500 videos, not full-corpus processing.
+This is not a claim that Batch/extraction, deployment or autonomous ops are ready.
+
+`ScanResult(video_ids, is_complete, window_size, error)` streams a fresh local
+artifact under the collector lock (also inherited by its child). Complete is true
+only for a successful, valid, unbounded scan. A successful empty channel is complete.
+A timeout preserves valid rows already collected and exposes `error="timeout"`.
+No successful manifest checkpoint is reused for polling.
+
+CLI: `kf run --fetch-only --limit N [--scan-window N]`. Omitted window means an
+unbounded channel inventory; `--limit` controls fetch steps, not inventory size.
+The legacy per-channel video cap does not apply to this queue path. The configured
+channel-count scheduling cap remains. Only `is_complete=True` calls
+`checkpoint_channel_scan`, saving IDs plus completion atomically. Incomplete/window
+results enqueue each valid ID without changing any watermark, even if fingerprint
+changed. The old fingerprint is never consulted for skipping. Every ID is consumed,
+including IDs appearing after old IDs. Empty complete scan advances completion
+with `cursor=NULL`.
+
+| Guarantee | Test target |
+|---|---|
+| Empty/full/window/error/malformed scan classification | `test_fresh_scan_result_contract` (six cases) |
+| Fresh scan per call and mutual exclusion | `test_inventory_scan_is_fresh_and_serialized` |
+| Timeout retains collected IDs | `test_inventory_timeout_is_incomplete` |
+| Invalid window rejected | `test_inventory_rejects_invalid_window` |
+| Old ID first does not hide later unseen IDs; partial IDs are queued | `test_queue_scans_all_ids_without_playlist_order_assumption` |
+| Window with changed fingerprint leaves watermark untouched | `test_queue_window_and_fingerprint_change_never_claim_complete` |
+| Four interleaved old/new IDs and empty inventories; checkpoint called only for complete | `test_queue_completion_gate_and_interleaved_ids` (four cases) |
+| CLI forwards explicit window | `test_fetch_only_cli_accepts_explicit_scan_window` |
+
+### Final evidence
+
+All execution below used `kf-sprint0-tests:local`, `--memory=2g --cpus=1
+--memory-swap=6g --network=none`. No paid API or real network scan was used.
+
+- RED `c2743ec`: **13 failed, 34 deselected in 0.57s** for missing adapter/CLI and
+  forbidden capped legacy scan. Explicit-gate RED `26fb400`: **4 failed,
+  13 deselected in 0.51s** on the partially connected discovery branch.
+- Adapter-only GREEN: **34 passed in 1.26s**.
+- Full unit command: `COVERAGE_FILE=/tmp/kf-cov python -m pytest tests/unit -q
+  -p no:cacheprovider --tb=short --cov=knowledge_factory.core.sqlite_store
+  --cov=knowledge_factory.ingest.manifest --cov-report=term-missing --cov-fail-under=80`:
+  **119 passed in 5.28s**, combined scoped coverage **95.24%** (378 statements,
+  18 missed). Three new test lint warnings were then corrected.
+- Final Ruff check for manifest and new tests: **All checks passed!**; format check
+  for manifest/CLI/two test files: **4 files already formatted**; mypy SQLiteStore,
+  manifest and CLI: **Success: no issues found in 3 source files**.
+- Full-file CLI Ruff is still non-green: **14 existing diagnostics**, N806 and
+  Cyrillic ambiguity warnings outside new scan blocks. No repository-wide lint
+  success is claimed; prior lint debt was not rewritten as part of this sprint.
+- Isolated snapshot containing only the new CLI blocks over committed HEAD:
+  `python -m pytest tests/unit/test_queue_ingest.py tests/unit/test_manifest.py
+  tests/unit/test_sqlite_store.py -q -p no:cacheprovider --tb=short`:
+  **74 passed in 3.17s**. `python -m build --no-isolation --outdir /tmp/kf-dist`:
+  **Successfully built knowledge_factory-0.1.0.tar.gz and
+  knowledge_factory-0.1.0-py3-none-any.whl**. Source mounted read-only.
+- Independent Python/correctness review approved the new scope without blockers.
+  An advisory suggesting window validation occurred after manual enqueue was
+  checked against the code and is inapplicable: validation precedes that loop.
+- `sh -n scripts/pre-commit.sh .git/hooks/pre-commit` passed. The versioned script
+  refreshes rtt without staging; local hook delegates via `exec scripts/pre-commit.sh`.
+  Fresh clones must install the local hook explicitly; Git does not install it.
+
+### Checkpoints and residual risks
+
+Foundation GREEN `568b39f`; cue-aware fetch GREEN `5eeaac2`; watermark storage
+GREEN `6699d1b`; index hygiene `b13d470`; scan RED `c2743ec` and `26fb400`.
+The final GREEN commit containing this report closes scan integration and Sprint 0.
+Regenerable `.rtt/context.txt` is no longer tracked; old commits remain unchanged.
+Unrelated staged/runtime edits were excluded from the isolated snapshot/commit.
+
+Remaining risks: full scans can take substantial time before fetching pending
+work; a persistent channel-count cap always selects the leading configured
+channels; incomplete enqueue is resumable/idempotent but not one atomic inventory;
+SIGKILL can leave temporary scan artifacts; changed partial fingerprints leave the
+old marker stored but never used for skipping; upstream metadata/order/availability
+can change. `--scan-window` is documented for fetch-only and ignored by legacy run.
+Whole-CLI dry-run side effects and existing lint debt remain unaddressed. Backup,
+restore/systemd/OOM acceptance, external Batch transport and two-month autonomy
+are not verified by these tests. No legacy annotations or flat transcripts were
+imported or deleted. No push, PR, source publication or VPS changes occurred.
+Sprint 1 must measure RSS, latency and cost on 500 videos before choosing limits
+or committing to a full-corpus budget; paid/external work still needs its applicable
+explicit authorization.

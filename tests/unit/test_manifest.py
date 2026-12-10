@@ -138,9 +138,11 @@ def test_inventory_scan_is_fresh_and_serialized(monkeypatch, tmp_path):
     fake_runner(monkeypatch, [(row(), 0), (row("lmnopqrstuv"), 0)], calls)
     with api().scan_channel_inventory(CHANNEL_A, tmp_path) as first:
         assert list(first.video_ids) == ["abcdefghijk"]
-        with pytest.raises(RuntimeError, match="another.*collector"):
-            with api().scan_channel_inventory(CHANNEL_A, tmp_path):
-                pytest.fail("overlapping scans must not start")
+        with (
+            pytest.raises(RuntimeError, match=r"another.*collector"),
+            api().scan_channel_inventory(CHANNEL_A, tmp_path),
+        ):
+            pytest.fail("overlapping scans must not start")
     with api().scan_channel_inventory(CHANNEL_A, tmp_path) as second:
         assert list(second.video_ids) == ["lmnopqrstuv"]
     assert len(calls) == 2
@@ -162,9 +164,11 @@ def test_inventory_timeout_is_incomplete(monkeypatch, tmp_path):
 
 @pytest.mark.parametrize("window", [0, -1])
 def test_inventory_rejects_invalid_window(tmp_path, window):
-    with pytest.raises(ValueError, match="window"):
-        with api().scan_channel_inventory(CHANNEL_A, tmp_path, window_size=window):
-            pytest.fail("invalid window accepted")
+    with (
+        pytest.raises(ValueError, match="window"),
+        api().scan_channel_inventory(CHANNEL_A, tmp_path, window_size=window),
+    ):
+        pytest.fail("invalid window accepted")
 
 
 def test_load_channels_deduplicates_and_preserves_order(tmp_path: Path) -> None:
