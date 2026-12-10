@@ -1,7 +1,8 @@
 # Sprint 0: channel manifest — TDD evidence
 
 Status: manifest tests, real-child SIGKILL regression, lint, types and independent
-review are green; real source enumeration is pending. Sprint 0 is not complete. Sprint 0 is not complete.
+review are green. Real enumeration visited all 210 sources: 208 succeeded, 2 returned
+HTTP 404; the manifest is explicitly incomplete. Sprint 0 is not complete.
 
 ## Approved scope and environment
 
@@ -94,6 +95,56 @@ launching an actual isolated Python child synchronized with a socketpair.
   death the operator must wait for child exit before retrying. Separate output
   directories are separate runs and do not share the lock.
 
+## Real enumeration result (2026-12-10)
+
+Executed sequentially in `kf-sprint0-tests:local`, with `--init`, current-user UID/GID,
+`--memory=2g --cpus=1 --memory-swap=6g`, explicit `PYTHONPATH=/app/src`, source code
+mounted read-only and only the approved private run directory mounted writable.
+Network was enabled for this actual YouTube enumeration, unlike unit tests.
+
+Command inside container:
+
+```text
+python -m knowledge_factory.ingest.manifest
+  --sources /run/manifest/sources.staged.yaml
+  --output /run/manifest/results --timeout 1800
+```
+
+Final report timestamp: `2026-12-10T10:30:38.039742+00:00`.
+Exit code **1**, as required for `complete=false` (two source errors).
+
+| Metric | Observed value |
+|---|---:|
+| Source entries / unique URLs | 212 / 210 |
+| Successful sources | 208 |
+| Failed sources | 2 (HTTP 404 after retries) |
+| Valid emitted rows | 44,048 |
+| Unique videos | 39,862 |
+| Duplicate video rows | 4,186 |
+| Missing upload dates | 39,862 (100%) |
+| Manifest size | 7,886,250 bytes |
+| Paid API cost | $0 |
+
+Private results: `data/manifests/sprint0-A99hlN/results/`.
+Manifest SHA-256: `6882ad7c17d875b2eb966ed666c61e2a7bb639a5e4dc61b378ad027b86894b39`.
+Report/checkpoint agree; all 210 artifact hashes and the final manifest hash match;
+unique-ID and missing-date counts were independently recomputed in an offline
+Docker container with the same 2g/1-CPU/6g limits:
+
+```text
+PASS: report/checkpoint agree; 210 artifact hashes and final manifest hash match
+PASS: 39862 unique video IDs; 39862 missing dates; 44048 emitted rows
+```
+
+Source URLs, titles and manifest contents remain local and are not included in this report.
+
+This is a measured available corpus, not a complete inventory. No failed source
+was silently removed and no individual metadata requests were made to fill dates.
+The previous ~14k estimate is superseded by at least 39,862 observed unique videos;
+full-corpus cost and runtime assumptions must be remeasured in Sprint 1.
+The pinned yt-dlp emitted an older-than-90-days warning; dependencies were not
+silently upgraded during collection.
+
 ## Known gaps, errors and spend
 
 - Standalone CLI smoke test initially failed with `ModuleNotFoundError` because
@@ -110,9 +161,9 @@ launching an actual isolated Python child synchronized with a socketpair.
   must verify the report's `manifest_sha256` before trusting the pair.
 - `complete=true` means successful enumeration of what upstream exposed, not proof
   that private/deleted/unavailable historical videos were all returned.
-- Real channel enumeration is pending.
+- Two HTTP 404 source errors keep `complete=false`; no source configuration was changed.
 - systemd/OOM/crash-loop/backup acceptance belongs to later Sprint 0 steps.
-- Flat playlists can omit dates and unavailable videos; ~14k remains an estimate.
+- Flat playlists omit dates in this run; unavailable videos may also be omitted.
 - An initial Ruff invocation reported a cache permission error. Later focused checks
   used `--no-cache` and passed. A raw-regex lint correction was made in one test.
 - The coverage command unnecessarily included `cache_dir` with its provider disabled,
