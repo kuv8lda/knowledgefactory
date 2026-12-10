@@ -73,9 +73,67 @@ order and reported I001; the working-tree Ruff fix and subsequent clean lint
 above already resolve that warning. Black/pylint were unavailable to the reviewer;
 project acceptance uses Ruff, which passed.
 
-The queue is not yet used by `_iter_videos_for_run`. Cue writes/checkpoints are
-not yet exposed as an atomic ingest API. The schema alone does not implement
-cue-preserving fetch, extraction, watermarks, batch transport, backup or ops.
-JSONL is unchanged; no legacy data was imported or deleted. A lease fences saved
-writes, not execution of an expired worker or external effects. External calls
-must stay outside transactions. No push, PR, manifest publication or VPS changes.
+At foundation checkpoint `568b39f`, the queue was not yet used by
+`_iter_videos_for_run`. The following section records the subsequent fetch-only
+integration. Extraction, channel watermarks, batch transport, backup and ops remain
+out of scope. No legacy data was imported or deleted. A lease fences saved writes,
+not execution of an expired worker or external effects. External calls must stay
+outside transactions. No push, PR, manifest publication or VPS changes.
+
+## Fetch-only integration slice (2026-12-10)
+
+Explicit activation: `kf run --fetch-only --limit N`. Ordinary legacy run/test
+behavior is not replaced. The new queue branch of `_iter_videos_for_run` enqueues
+YouTube IDs without importing legacy processed annotations, claims only pending
+fetch work, fetches metadata and timed VTT/SRT outside SQLite transactions, then
+atomically saves raw subtitles, revision hash, metadata, cues and fetch status.
+It releases the lease and discards transcript objects before yielding. A subsequent
+run does not re-fetch rows already checkpointed as fetched.
+
+`fetched` plus payload `transcript_status=ready|no_subs` describes only the fetch
+step, not completion of quick/extract. No schema migration was introduced.
+Empty successful fetch does not read legacy text or invoke Whisper. Download
+failure retries instead of being recorded as missing subtitles. No LLM or
+publication is invoked by fetch-only.
+
+New test file: `tests/unit/test_queue_ingest.py`.
+
+| Guarantee | Test target |
+|---|---|
+| Fresh cue data wins; empty fetch never reuses legacy flat text; resume skips fetch | `test_fresh_fetch_never_reuses_untimed_legacy_file` |
+| Fetch errors retry without checkpointing | `test_fetch_exception_is_retried_not_checkpointed` |
+| Cues/status update rolls back on invalid cue or expired lease | `test_cue_checkpoint_is_atomic_and_fenced` |
+| Raw VTT/SRT and source timing survive fetch | `test_fetch_preserves_raw_and_original_cue_times` |
+| Rolling dedup preserves later spoken repetition | `test_rolling_dedup_does_not_remove_later_spoken_repetition` |
+| Nonzero download exit is not no_subs | `test_failed_download_is_not_no_subtitles` |
+| Fetch-only CLI bypasses legacy pipeline | `test_fetch_only_cli_does_not_invoke_legacy_pipeline` |
+
+All execution remained in the same network-disabled, constrained Docker image.
+
+- RED `e6f0b5a`: focused queue-ingest target **8 failed in 0.28s**, missing APIs.
+- Initial focused GREEN: **8 passed in 0.45s**.
+- Additional dedup RED `a618921`: `-k rolling`, **1 failed, 1 passed, 8 deselected
+  in 0.25s**. Words spoken again after a cue ended were incorrectly removed.
+- Fix applies dedup only to temporally overlapping cues.
+- Final complete unit command as above: **95 passed in 3.90s**, SQLiteStore
+  coverage **92.03%**.
+- Mypy over SQLiteStore, YouTube and CLI: **Success: no issues found in 3 source files**.
+- Ruff for SQLiteStore and new tests: **All checks passed!**
+- Format check for all four touched Python files: **4 files already formatted**.
+- Full-file lint of CLI/YouTube remains non-green due to existing lint debt:
+  reconstructed pre-task baseline **46 diagnostics**, current **45**; no new
+  diagnostic identities. Those pre-existing issues were not broadly rewritten.
+- Independent code review approved the fetch-only scope and separately approved
+  the final temporal dedup correction. Tester independently reran the original
+  eight contracts, but could not add proposed tests due to worktree write isolation.
+- Proposed additional exact-revision/reclaimed-lease persistence tests were not
+  added or executed; do not count them as coverage.
+
+Production integration is currently uncommitted: runtime source files had
+pre-existing staged and unstaged changes. A temporary-index attempt to isolate
+only new blocks conflicted with the committed CLI version; the real index and
+working tree were not replaced. RED commits remain reachable on the active branch.
+No GREEN integration checkpoint is claimed until isolated staging is completed.
+The structural index predates these modules; run `rtt update` before the next
+feature slice. Channel watermarks and whole-CLI dry-run side-effect cleanup remain
+pending. Sprint 0 is not complete.

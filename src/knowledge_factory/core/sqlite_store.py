@@ -175,7 +175,12 @@ class SQLiteStore:
         return result
 
     def claim(
-        self, owner: str, *, now: float | None = None, lease_seconds: float = 1800
+        self,
+        owner: str,
+        *,
+        now: float | None = None,
+        lease_seconds: float = 1800,
+        status: str | None = None,
     ) -> Claim | None:
         if not owner or lease_seconds <= 0:
             raise ValueError("owner and positive lease duration are required")
@@ -191,8 +196,8 @@ class SQLiteStore:
             row = self.connection.execute(
                 "SELECT * FROM queue WHERE status NOT IN ('done','failed') "
                 "AND next_attempt_at<=? AND (lease_until IS NULL OR lease_until<=?) "
-                "AND external_state='none' ORDER BY rowid LIMIT 1",
-                (now, now),
+                "AND external_state='none' AND (? IS NULL OR status=?) ORDER BY rowid LIMIT 1",
+                (now, now, status, status),
             ).fetchone()
             if row is None:
                 return None
@@ -230,6 +235,55 @@ class SQLiteStore:
                 "retries=0,next_attempt_at=0,last_error=NULL WHERE video_id=?",
                 (status, encoded, claim.video_id),
             )
+
+    def checkpoint_fetch(
+        self,
+        claim: Claim,
+        payload: dict[str, Any],
+        cues: list[dict[str, Any]],
+        *,
+        now: float | None = None,
+    ) -> None:
+        """Commit cues and fetch checkpoint together, fenced by the step lease."""
+        encoded = json.dumps(payload, ensure_ascii=False, allow_nan=False)
+        with self.connection:
+            self.connection.execute("BEGIN IMMEDIATE")
+            now = time.time() if now is None else now
+            self._require_lease(claim, now)
+            if claim.status != "pending":
+                raise ValueError("fetch checkpoint requires pending status")
+            for cue in cues:
+                self.connection.execute(
+                    "INSERT INTO cues(video_id,transcript_sha256,cue_index,start_sec,end_sec,text) "
+                    "VALUES (?,?,?,?,?,?)",
+                    (
+                        claim.video_id,
+                        payload["transcript_sha256"],
+                        cue["cue_index"],
+                        cue["start_sec"],
+                        cue["end_sec"],
+                        cue["text"],
+                    ),
+                )
+            self.connection.execute(
+                "UPDATE queue SET status='fetched',payload_json=?,lease_owner=NULL,lease_until=NULL,"
+                "retries=0,next_attempt_at=0,last_error=NULL WHERE video_id=?",
+                (encoded, claim.video_id),
+            )
+
+    def load_cues(self, video_id: str) -> list[dict[str, Any]]:
+        """Load the checkpoint's transcript revision, not an arbitrary saved revision."""
+        item = self.get(video_id)
+        if item is None:
+            return []
+        revision = item["payload"].get("transcript_sha256")
+        return [
+            dict(row)
+            for row in self.connection.execute(
+                "SELECT * FROM cues WHERE video_id=? AND transcript_sha256=? ORDER BY cue_index",
+                (video_id, revision),
+            )
+        ]
 
     def retry(
         self,

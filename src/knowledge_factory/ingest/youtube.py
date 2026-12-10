@@ -1,6 +1,7 @@
 """Сбор метаданных и транскриптов с YouTube."""
 from __future__ import annotations
 
+import html
 import json
 import logging
 import os
@@ -208,6 +209,93 @@ def get_video_metadata(url: str, settings: AppSettings | None = None) -> VideoMe
         published_at=published_at,
         thumbnail=thumbnail,
     )
+
+
+@dataclass(frozen=True, slots=True)
+class TranscriptCue:
+    cue_index: int
+    start_sec: float
+    end_sec: float
+    text: str
+
+
+@dataclass(frozen=True, slots=True)
+class CuedTranscript:
+    raw: str
+    format: str
+    cues: tuple[TranscriptCue, ...]
+
+
+def _parse_subtitle_cues(raw: str) -> tuple[TranscriptCue, ...]:
+    """Read VTT/SRT timing without manufacturing timestamps from flat text."""
+
+    def seconds(value: str) -> float:
+        parts = value.replace(",", ".").split(":")
+        if len(parts) not in (2, 3):
+            raise ValueError("invalid subtitle timestamp")
+        return float(sum(float(part) * (60**i) for i, part in enumerate(reversed(parts))))
+
+    cues: list[TranscriptCue] = []
+    previous: list[str] = []
+    previous_end = 0.0
+    index = 0
+    for block in re.split(r"\n\s*\n", raw.replace("\r\n", "\n")):
+        lines = block.splitlines()
+        timing = next((i for i, line in enumerate(lines) if "-->" in line), None)
+        if timing is None:
+            continue
+        start, end = lines[timing].split("-->", 1)
+        start_sec, end_sec = seconds(start.strip()), seconds(end.strip().split()[0])
+        if not 0 <= start_sec < end_sec or end_sec == float("inf"):
+            raise ValueError("invalid subtitle cue interval")
+        text = html.unescape(re.sub(r"<[^>]+>", "", " ".join(lines[timing + 1 :])))
+        words = text.split()
+        overlap = 0
+        for size in range(min(len(previous), len(words)) if start_sec < previous_end else 0, 0, -1):
+            if previous[-size:] == words[:size]:
+                overlap = size
+                break
+        fresh = " ".join(words[overlap:])
+        if fresh:
+            cues.append(TranscriptCue(index, start_sec, end_sec, fresh))
+        previous = words
+        previous_end = end_sec
+        index += 1
+    return tuple(cues)
+
+
+def fetch_cued_transcript(url: str, settings: AppSettings) -> CuedTranscript:
+    """Fetch timed subtitles only; never use legacy files or local Whisper."""
+    video_id = extract_video_id(url)
+    with tempfile.TemporaryDirectory(prefix="kf_cues_") as tmp:
+        output = str(Path(tmp) / f"{video_id}.%(ext)s")
+        rc, _, _ = run_yt_dlp_retries(
+            [
+                "--write-subs",
+                "--write-auto-subs",
+                "--sub-langs",
+                ",".join(settings.transcription.languages) or "en,ru",
+                "--sub-format",
+                "vtt/srt",
+                "--skip-download",
+                "-o",
+                output,
+                "--no-playlist",
+                url,
+            ],
+            settings,
+            timeout=300,
+        )
+        if rc:
+            raise RuntimeError("subtitle download failed")
+        for path in sorted(Path(tmp).glob(f"{video_id}.*")):
+            if path.suffix.lower() not in (".vtt", ".srt"):
+                continue
+            raw = path.read_text(encoding="utf-8")
+            cues = _parse_subtitle_cues(raw)
+            if cues:
+                return CuedTranscript(raw, path.suffix[1:], cues)
+    return CuedTranscript("", "vtt", ())
 
 
 # --- Транскрипты ---

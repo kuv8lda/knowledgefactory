@@ -12,6 +12,7 @@ from typing import Any
 from . import __version__
 from .core import paths as _paths
 from .core import storage as _storage
+from .core.config import AppSettings
 
 logger: Any = None  # lazy-setup
 
@@ -183,8 +184,76 @@ def _cmd_filter(args: argparse.Namespace) -> int:
     return filter_main(rest)
 
 
-def _iter_videos_for_run(settings: object, limit: int | None = None):
-    """Кандидаты -> (VideoCandidate, VideoMetadata, transcript) или (None None None при пропуске)."""
+def _iter_videos_for_run(
+    settings: AppSettings,
+    limit: int | None = None,
+    *,
+    queue: Any = None,
+) -> Any:
+    """Yield legacy candidates, or durably complete one queue fetch step at a time."""
+    if queue is not None:
+        import hashlib
+        from dataclasses import asdict
+        from uuid import uuid4
+
+        from .core.sqlite_store import LostLeaseError
+        from .ingest.youtube import (
+            VideoCandidate,
+            fetch_cued_transcript,
+            get_video_metadata,
+            iter_all_videos,
+        )
+
+        if limit is not None and limit < 0:
+            raise ValueError("limit must be nonnegative")
+        if limit == 0:
+            return
+        # Do not import legacy processed annotations or untimed transcript files.
+        for candidate in iter_all_videos(settings):
+            queue.enqueue(candidate.video_id, channel=candidate.source_channel)
+        owner = f"fetch-{uuid4().hex}"
+        attempts = 0
+        while limit is None or attempts < limit:
+            claim = queue.claim(owner, status="pending")
+            if claim is None:
+                break
+            attempts += 1
+            item = queue.get(claim.video_id)
+            candidate = VideoCandidate(
+                item["url"],
+                claim.video_id,
+                "channel" if item["source_channel"] else "manual",
+                item["source_channel"],
+            )
+            try:
+                metadata = get_video_metadata(candidate.url, settings)
+                if metadata is None:
+                    raise RuntimeError("video metadata unavailable")
+                fetched = fetch_cued_transcript(candidate.url, settings)
+                transcript_status = "ready" if fetched.cues else "no_subs"
+                payload = {
+                    "transcript_status": transcript_status,
+                    "transcript_sha256": hashlib.sha256(fetched.raw.encode("utf-8")).hexdigest(),
+                    "raw_subtitles": fetched.raw,
+                    "subtitle_format": fetched.format,
+                    "metadata": {
+                        **asdict(metadata),
+                        "published_at": (
+                            metadata.published_at.isoformat() if metadata.published_at else None
+                        ),
+                    },
+                }
+                queue.checkpoint_fetch(claim, payload, [asdict(cue) for cue in fetched.cues])
+                # Never keep the transcript alive across iterator/step boundaries.
+                del fetched, payload
+            except LostLeaseError:
+                raise
+            except Exception as error:
+                queue.retry(claim, str(error))
+                continue
+            yield candidate, metadata, transcript_status
+        return
+
     from .core.config import AppSettings, get_settings as _gs
     from .ingest.youtube import (
         VideoCandidate,
@@ -436,6 +505,13 @@ def _cmd_run(args: argparse.Namespace) -> int:
     settings = get_settings()
     _setup_logger_if_needed(settings)
     limit = getattr(args, "limit", None)
+    if getattr(args, "fetch_only", False):
+        from .core.sqlite_store import SQLiteStore
+
+        with SQLiteStore(_paths.state_dir() / "queue.sqlite3") as queue:
+            for candidate, _, status in _iter_videos_for_run(settings, limit=limit, queue=queue):
+                print(f"[FETCH {status}] {candidate.video_id}")
+        return 0
     return _run_pipeline_full(settings, dry_run=False, limit=limit)
 
 
@@ -462,7 +538,14 @@ def _build_parser() -> argparse.ArgumentParser:
     sub = p.add_subparsers(dest="command", required=True)
 
     sp = sub.add_parser("run", help="Основной пайплайн: ingest → tag → publish")
-    sp.add_argument("--limit", type=int, default=None, help="Ограничить количество обрабатываемых видео")
+    sp.add_argument(
+        "--limit", type=int, default=None, help="Ограничить количество обрабатываемых видео"
+    )
+    sp.add_argument(
+        "--fetch-only",
+        action="store_true",
+        help="Persist timed YouTube subtitles in SQLite without LLM or publication",
+    )
     sp.set_defaults(func=_cmd_run)
 
     sp = sub.add_parser("test", help="Dry-run: обработать N видео в stdout, БЕЗ записи data/")

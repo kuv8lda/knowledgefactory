@@ -25,9 +25,11 @@ def configure(monkeypatch):
         "https://www.youtube.com/watch?v=abcdefghijk", "abcdefghijk", "channel", "alpha"
     )
     monkeypatch.setattr(youtube, "iter_all_videos", lambda settings: iter([candidate]))
-    monkeypatch.setattr(youtube, "get_video_metadata", lambda *args: youtube.VideoMetadata(
-        candidate.url, candidate.video_id, "fresh title"
-    ))
+    monkeypatch.setattr(
+        youtube,
+        "get_video_metadata",
+        lambda *args: youtube.VideoMetadata(candidate.url, candidate.video_id, "fresh title"),
+    )
     return candidate
 
 
@@ -77,9 +79,12 @@ def test_cue_checkpoint_is_atomic_and_fenced(tmp_path):
             db.checkpoint_fetch(claim, {"transcript_sha256": "hash"}, cues, now=110)
         assert db.load_cues("abcdefghijk") == []
         with pytest.raises(Exception, match="CHECK constraint"):
-            db.checkpoint_fetch(claim, {"transcript_sha256": "hash"}, [
-                *cues, {"cue_index": 1, "start_sec": 5, "end_sec": 2, "text": "invalid"}
-            ], now=101)
+            db.checkpoint_fetch(
+                claim,
+                {"transcript_sha256": "hash"},
+                [*cues, {"cue_index": 1, "start_sec": 5, "end_sec": 2, "text": "invalid"}],
+                now=101,
+            )
         assert db.load_cues("abcdefghijk") == []
         assert db.get("abcdefghijk")["status"] == "pending"
         db.checkpoint_fetch(claim, {"transcript_sha256": "hash"}, cues, now=102)
@@ -87,22 +92,30 @@ def test_cue_checkpoint_is_atomic_and_fenced(tmp_path):
         assert db.get("abcdefghijk")["lease_owner"] is None
 
 
-@pytest.mark.parametrize("suffix,raw", [
-    ("vtt", "WEBVTT\n\n00:00:01.000 --> 00:00:03.000\n<b>fresh &amp; clear</b>\n"),
-    ("srt", "1\n00:00:01,000 --> 00:00:03,000\nfresh &amp; clear\n"),
-])
+@pytest.mark.parametrize(
+    "suffix,raw",
+    [
+        ("vtt", "WEBVTT\n\n00:00:01.000 --> 00:00:03.000\n<b>fresh &amp; clear</b>\n"),
+        ("srt", "1\n00:00:01,000 --> 00:00:03,000\nfresh &amp; clear\n"),
+    ],
+)
 def test_fetch_preserves_raw_and_original_cue_times(tmp_path, monkeypatch, suffix, raw):
     def download(args, settings, timeout):
         output = Path(args[args.index("-o") + 1].replace("%(ext)s", f"en.{suffix}"))
         output.write_text(raw)
         return 0, "", ""
+
     monkeypatch.setattr(youtube, "run_yt_dlp_retries", download)
-    got = youtube.fetch_cued_transcript("https://www.youtube.com/watch?v=abcdefghijk", AppSettings())
+    got = youtube.fetch_cued_transcript(
+        "https://www.youtube.com/watch?v=abcdefghijk", AppSettings()
+    )
     assert got.raw == raw
     assert got.cues == (youtube.TranscriptCue(0, 1.0, 3.0, "fresh & clear"),)
 
 
-@pytest.mark.parametrize("second_start,expected", [(2, ["repeat", "again"]), (4, ["repeat", "repeat again"])])
+@pytest.mark.parametrize(
+    "second_start,expected", [(2, ["repeat", "again"]), (4, ["repeat", "repeat again"])]
+)
 def test_rolling_dedup_does_not_remove_later_spoken_repetition(second_start, expected):
     raw = (
         "WEBVTT\n\n00:00:01.000 --> 00:00:03.000\nrepeat\n\n"
@@ -119,6 +132,7 @@ def test_failed_download_is_not_no_subtitles(monkeypatch):
 
 def test_fetch_only_cli_does_not_invoke_legacy_pipeline(tmp_path, monkeypatch):
     import argparse
+
     monkeypatch.setattr(cli._paths, "state_dir", lambda: tmp_path)
     monkeypatch.setattr(cli, "_setup_logger_if_needed", lambda *args: None)
     monkeypatch.setattr("knowledge_factory.core.config.get_settings", lambda: AppSettings())
