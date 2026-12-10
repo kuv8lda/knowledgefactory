@@ -6,6 +6,7 @@ import json
 import re
 import sqlite3
 import time
+from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path
 from types import TracebackType
@@ -159,6 +160,53 @@ class SQLiteStore:
                 "INSERT INTO queue(video_id,url,source_channel) VALUES (?,?,?) "
                 "ON CONFLICT(video_id) DO NOTHING",
                 (video_id, f"https://www.youtube.com/watch?v={video_id}", channel),
+            )
+
+    def get_channel_watermark(self, channel: str, source_fingerprint: str) -> dict[str, Any] | None:
+        """Return completion state only for the exact source/scanner contract."""
+        row = self.connection.execute(
+            "SELECT * FROM channel_watermarks WHERE channel=? AND source_fingerprint=?",
+            (channel, source_fingerprint),
+        ).fetchone()
+        return dict(row) if row is not None else None
+
+    def checkpoint_channel_scan(
+        self,
+        channel: str,
+        source_fingerprint: str,
+        video_ids: Iterable[str],
+        *,
+        complete: bool,
+        cursor: str | None,
+        now: float | None = None,
+    ) -> None:
+        """Atomically enqueue a local inventory and checkpoint its scan outcome.
+
+        The caller must prove completeness; capped, interrupted or failed scans
+        must pass complete=False. The iterable must read local data only: no
+        external work is permitted while this transaction holds the write lock.
+        """
+        with self.connection:
+            self.connection.execute("BEGIN IMMEDIATE")
+            now = time.time() if now is None else now
+            previous = self.get_channel_watermark(channel, source_fingerprint)
+            for video_id in video_ids:
+                if re.fullmatch(r"[A-Za-z0-9_-]{11}", video_id) is None:
+                    raise ValueError("invalid YouTube video_id")
+                self.connection.execute(
+                    "INSERT INTO queue(video_id,url,source_channel) VALUES (?,?,?) "
+                    "ON CONFLICT(video_id) DO NOTHING",
+                    (video_id, f"https://www.youtube.com/watch?v={video_id}", channel),
+                )
+            saved_cursor = cursor if complete else previous["cursor"] if previous else None
+            completed_at = now if complete else previous["last_complete_at"] if previous else None
+            self.connection.execute(
+                "INSERT INTO channel_watermarks "
+                "(channel,source_fingerprint,cursor,last_scan_at,last_complete_at) "
+                "VALUES (?,?,?,?,?) ON CONFLICT(channel) DO UPDATE SET "
+                "source_fingerprint=excluded.source_fingerprint,cursor=excluded.cursor,"
+                "last_scan_at=excluded.last_scan_at,last_complete_at=excluded.last_complete_at",
+                (channel, source_fingerprint, saved_cursor, now, completed_at),
             )
 
     def count(self) -> int:

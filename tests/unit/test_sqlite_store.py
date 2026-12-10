@@ -24,8 +24,12 @@ def test_channel_scan_checkpoint_survives_reopen(tmp_path: Path) -> None:
         claim = db.claim("worker", now=90)
         db.checkpoint(claim, "fetched", {"saved": True}, now=91)
         db.checkpoint_channel_scan(
-            "alpha", "fp1", iter(["abcdefghijk", "lmnopqrstuv", "lmnopqrstuv"]),
-            complete=True, cursor="lmnopqrstuv", now=100,
+            "alpha",
+            "fp1",
+            iter(["abcdefghijk", "lmnopqrstuv", "lmnopqrstuv"]),
+            complete=True,
+            cursor="lmnopqrstuv",
+            now=100,
         )
     with store(path) as db:
         assert db.count() == 2
@@ -33,8 +37,11 @@ def test_channel_scan_checkpoint_survives_reopen(tmp_path: Path) -> None:
         assert db.get("abcdefghijk")["payload"] == {"saved": True}
         assert db.get("lmnopqrstuv")["source_channel"] == "alpha"
         assert db.get_channel_watermark("alpha", "fp1") == {
-            "channel": "alpha", "source_fingerprint": "fp1", "cursor": "lmnopqrstuv",
-            "last_scan_at": 100, "last_complete_at": 100,
+            "channel": "alpha",
+            "source_fingerprint": "fp1",
+            "cursor": "lmnopqrstuv",
+            "last_scan_at": 100,
+            "last_complete_at": 100,
         }
         assert db.get_channel_watermark("other", "fp1") is None
         assert db.connection.execute("PRAGMA user_version").fetchone()[0] == 1
@@ -43,10 +50,20 @@ def test_channel_scan_checkpoint_survives_reopen(tmp_path: Path) -> None:
 def test_incomplete_channel_scan_preserves_complete_marker(tmp_path: Path) -> None:
     with store(tmp_path / "queue.sqlite3") as db:
         db.checkpoint_channel_scan(
-            "alpha", "fp1", ["abcdefghijk"], complete=True, cursor="abcdefghijk", now=100,
+            "alpha",
+            "fp1",
+            ["abcdefghijk"],
+            complete=True,
+            cursor="abcdefghijk",
+            now=100,
         )
         db.checkpoint_channel_scan(
-            "alpha", "fp1", ["lmnopqrstuv"], complete=False, cursor="lmnopqrstuv", now=200,
+            "alpha",
+            "fp1",
+            ["lmnopqrstuv"],
+            complete=False,
+            cursor="lmnopqrstuv",
+            now=200,
         )
         marker = db.get_channel_watermark("alpha", "fp1")
         assert db.count() == 2
@@ -54,7 +71,12 @@ def test_incomplete_channel_scan_preserves_complete_marker(tmp_path: Path) -> No
         assert marker["last_complete_at"] == 100
         assert marker["last_scan_at"] == 200
         db.checkpoint_channel_scan(
-            "alpha", "fp1", [], complete=True, cursor=None, now=300,
+            "alpha",
+            "fp1",
+            [],
+            complete=True,
+            cursor=None,
+            now=300,
         )
         marker = db.get_channel_watermark("alpha", "fp1")
         assert marker["cursor"] is None
@@ -64,11 +86,21 @@ def test_incomplete_channel_scan_preserves_complete_marker(tmp_path: Path) -> No
 def test_changed_fingerprint_invalidates_channel_completion(tmp_path: Path) -> None:
     with store(tmp_path / "queue.sqlite3") as db:
         db.checkpoint_channel_scan(
-            "alpha", "fp1", ["abcdefghijk"], complete=True, cursor="abcdefghijk", now=100,
+            "alpha",
+            "fp1",
+            ["abcdefghijk"],
+            complete=True,
+            cursor="abcdefghijk",
+            now=100,
         )
         assert db.get_channel_watermark("alpha", "fp2") is None
         db.checkpoint_channel_scan(
-            "alpha", "fp2", [], complete=False, cursor=None, now=200,
+            "alpha",
+            "fp2",
+            [],
+            complete=False,
+            cursor=None,
+            now=200,
         )
         assert db.get_channel_watermark("alpha", "fp1") is None
         marker = db.get_channel_watermark("alpha", "fp2")
@@ -76,14 +108,21 @@ def test_changed_fingerprint_invalidates_channel_completion(tmp_path: Path) -> N
         assert marker["last_complete_at"] is None
         assert marker["last_scan_at"] == 200
         db.checkpoint_channel_scan(
-            "alpha", "fp2", ["lmnopqrstuv"], complete=True, cursor="lmnopqrstuv", now=300,
+            "alpha",
+            "fp2",
+            ["lmnopqrstuv"],
+            complete=True,
+            cursor="lmnopqrstuv",
+            now=300,
         )
         assert db.get_channel_watermark("alpha", "fp2")["last_complete_at"] == 300
 
 
 @pytest.mark.parametrize("existing", [True, False])
 @pytest.mark.parametrize("failure", ["invalid_id", "iterator_error"])
-def test_channel_scan_rolls_back_queue_and_watermark(tmp_path: Path, existing: bool, failure: str) -> None:
+def test_channel_scan_rolls_back_queue_and_watermark(
+    tmp_path: Path, existing: bool, failure: str
+) -> None:
     def candidates():
         yield "lmnopqrstuv"
         if failure == "iterator_error":
@@ -94,12 +133,22 @@ def test_channel_scan_rolls_back_queue_and_watermark(tmp_path: Path, existing: b
     with store(path) as db:
         if existing:
             db.checkpoint_channel_scan(
-                "alpha", "fp1", ["abcdefghijk"], complete=True, cursor="abcdefghijk", now=100,
+                "alpha",
+                "fp1",
+                ["abcdefghijk"],
+                complete=True,
+                cursor="abcdefghijk",
+                now=100,
             )
         before = db.get_channel_watermark("alpha", "fp1")
-        with pytest.raises((ValueError, RuntimeError), match="invalid|interrupted"):
+        with pytest.raises((ValueError, RuntimeError), match=r"invalid|interrupted"):
             db.checkpoint_channel_scan(
-                "alpha", "fp2", candidates(), complete=True, cursor="lmnopqrstuv", now=200,
+                "alpha",
+                "fp2",
+                candidates(),
+                complete=True,
+                cursor="lmnopqrstuv",
+                now=200,
             )
         assert not db.connection.in_transaction
     with store(path) as db:

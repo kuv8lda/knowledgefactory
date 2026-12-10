@@ -1,4 +1,4 @@
-# rtt index | generated 2026-12-10 18:32 | 95 files | 19407 tokens
+# rtt index | generated 2026-12-10 18:38 | 95 files | 19525 tokens
 # If this looks outdated, ask the user to run: rtt update
 # .claude/worktrees/agent-a21030b5338e978a8/home.old.2026-09-19/bin/accounts.py [python]
 imports: os, json, hashlib, pathlib.Path, datetime.datetime, datetime.timezone
@@ -908,7 +908,7 @@ def env_file() -> Path
 def ensure_all_dirs() -> None
 
 # src/knowledge_factory/core/sqlite_store.py [python]
-imports: json, re, sqlite3, time, dataclasses.dataclass, pathlib.Path, types.TracebackType, typing.Any, typing.Self, typing.cast
+imports: json, re, sqlite3, time, collections.abc.Iterable, dataclasses.dataclass, pathlib.Path, types.TracebackType, typing.Any, typing.Self, typing.cast
 class Claim
 class LostLeaseError(RuntimeError)
 class SQLiteStore
@@ -922,6 +922,17 @@ class SQLiteStore
         traceback: TracebackType | None,
     ) -> None
   def enqueue(self, video_id: str, *, channel: str = "") -> None
+  def get_channel_watermark(self, channel: str, source_fingerprint: str) -> dict[str, Any] | None  # Return completion state only for the exact source/scanner contract.
+  def checkpoint_channel_scan(
+        self,
+        channel: str,
+        source_fingerprint: str,
+        video_ids: Iterable[str],
+        *,
+        complete: bool,
+        cursor: str | None,
+        now: float | None = None,
+    ) -> None  # Atomically enqueue a local inventory and checkpoint its scan outcome.
   def count(self) -> int
   def get(self, video_id: str) -> dict[str, Any] | None
   def claim(
@@ -1252,7 +1263,9 @@ def store(path: Path) -> Any
 def test_channel_scan_checkpoint_survives_reopen(tmp_path: Path) -> None
 def test_incomplete_channel_scan_preserves_complete_marker(tmp_path: Path) -> None
 def test_changed_fingerprint_invalidates_channel_completion(tmp_path: Path) -> None
-def test_channel_scan_rolls_back_queue_and_watermark(tmp_path: Path, existing: bool, failure: str) -> None
+def test_channel_scan_rolls_back_queue_and_watermark(
+    tmp_path: Path, existing: bool, failure: str
+) -> None
 def test_five_tables_and_reopen_preserve_work(tmp_path: Path) -> None
 def test_checkpoint_releases_lease_after_one_step(tmp_path: Path) -> None
 def test_expired_claim_cannot_write_even_with_same_owner(tmp_path: Path) -> None

@@ -1,6 +1,6 @@
 # Sprint 0: SQLite queue foundation — TDD evidence
 
-Date: 2026-12-10. Persistence foundation only; runtime integration is pending.
+Date: 2026-12-10. Foundation plus fetch-only integration; full pipeline integration is pending.
 Journeys were derived from the approved queue requirements during this TDD run.
 Related evidence: [manifest](sprint-0-manifest.tdd.md).
 
@@ -137,3 +137,44 @@ working files were not overwritten. The commit hook additionally included the
 updated `.rtt/context.txt` (95 files, generated 2026-12-10 18:15).
 RED commits remain reachable on the active branch. Channel watermarks and
 whole-CLI dry-run side-effect cleanup remain pending. Sprint 0 is not complete.
+
+## Channel watermark storage slice (2026-12-10)
+
+Journey: after a local channel inventory is collected, a sequential worker saves
+all accepted IDs and its scan outcome together. A crash or invalid inventory must
+never leave a completion marker ahead of durable queue contents.
+
+This slice adds store APIs only; it does not connect a scanner or CLI. Existing
+`channel_watermarks` columns and schema version 1 are unchanged. The caller must
+pass `complete=False` for limited, interrupted, malformed or failed scans and must
+supply a local iterable, never network operations inside the write transaction.
+
+| Guarantee | Target in `tests/unit/test_sqlite_store.py` |
+|---|---|
+| Complete marker and deduplicated queue survive reopen without resetting existing work | `test_channel_scan_checkpoint_survives_reopen` |
+| Partial scan queues IDs but preserves prior completion; empty complete scan is valid | `test_incomplete_channel_scan_preserves_complete_marker` |
+| Changed fingerprint cannot reuse old completion | `test_changed_fingerprint_invalidates_channel_completion` |
+| Invalid ID or interrupted iterator rolls back queue and marker, including after reopen | `test_channel_scan_rolls_back_queue_and_watermark` (four cases) |
+
+- RED checkpoint `ffc5351`: **7 failed, 16 deselected in 0.37s**, missing store APIs.
+- Initial store GREEN: **23 passed in 1.01s**. Ruff then found RUF043 in the
+  new regex assertion; corrected with a raw string before final verification.
+- Independent transaction and Python reviews approved the scoped change. A proposed
+  migration blocker was retracted after checking foundation commit `568b39f`, which
+  already contains this table in schema version 1.
+- Full unit acceptance using the same constrained offline Docker command above:
+  **102 passed in 4.41s**, SQLiteStore coverage **93.51%** (threshold 80%).
+- Final rerun after formatting the getter signature: **23 passed in 1.06s**;
+  Ruff **All checks passed!**, format **2 files already formatted**, mypy
+  **Success: no issues found in 1 source file**.
+- Tester independently observed **102 passed in 4.31s** and the same coverage;
+  that run stopped at the signature formatting check before mypy. The final
+  coordinator rerun above supplies the subsequent successful checks.
+- Not explicitly covered: first-ever partial scan containing IDs, repeated
+  nonempty complete scans with an unchanged fingerprint, and a policy for empty
+  channel/fingerprint strings. No scanner validation policy is claimed here.
+
+Scan integration remains a separate TDD slice. The bounded legacy channel loader
+cannot establish completeness and is not granted watermark advancement. A cursor
+alone also does not prove that a remote playlist retains stable ordering: the
+integration must not silently drop unseen IDs merely because an old ID reappears.
