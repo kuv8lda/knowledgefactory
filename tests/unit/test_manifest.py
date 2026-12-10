@@ -179,7 +179,7 @@ def test_resume_skips_success_and_retries_partial(monkeypatch: Any, tmp_path: Pa
 def test_changed_source_list_cannot_reuse_checkpoint(monkeypatch: Any, tmp_path: Path) -> None:
     fake_runner(monkeypatch, [(row(), 0)], [])
     api().build_manifest([CHANNEL_A], tmp_path)
-    with pytest.raises(ValueError, match="source|fingerprint"):
+    with pytest.raises(ValueError, match=r"source|fingerprint"):
         api().build_manifest([CHANNEL_B], tmp_path)
 
 
