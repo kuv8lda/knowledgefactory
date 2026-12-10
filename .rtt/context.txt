@@ -1,4 +1,4 @@
-# rtt index | generated 2026-12-10 18:19 | 95 files | 19327 tokens
+# rtt index | generated 2026-12-10 18:32 | 95 files | 19407 tokens
 # If this looks outdated, ask the user to run: rtt update
 # .claude/worktrees/agent-a21030b5338e978a8/home.old.2026-09-19/bin/accounts.py [python]
 imports: os, json, hashlib, pathlib.Path, datetime.datetime, datetime.timezone
@@ -1249,6 +1249,10 @@ def test_fetch_only_cli_does_not_invoke_legacy_pipeline(tmp_path, monkeypatch)
 # tests/unit/test_sqlite_store.py [python]
 imports: importlib, sqlite3, concurrent.futures.ThreadPoolExecutor, contextlib.closing, pathlib.Path, threading.Barrier, threading.Event, typing.Any, pytest
 def store(path: Path) -> Any
+def test_channel_scan_checkpoint_survives_reopen(tmp_path: Path) -> None
+def test_incomplete_channel_scan_preserves_complete_marker(tmp_path: Path) -> None
+def test_changed_fingerprint_invalidates_channel_completion(tmp_path: Path) -> None
+def test_channel_scan_rolls_back_queue_and_watermark(tmp_path: Path, existing: bool, failure: str) -> None
 def test_five_tables_and_reopen_preserve_work(tmp_path: Path) -> None
 def test_checkpoint_releases_lease_after_one_step(tmp_path: Path) -> None
 def test_expired_claim_cannot_write_even_with_same_owner(tmp_path: Path) -> None

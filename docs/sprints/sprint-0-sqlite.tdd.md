@@ -129,11 +129,11 @@ All execution remained in the same network-disabled, constrained Docker image.
 - Proposed additional exact-revision/reclaimed-lease persistence tests were not
   added or executed; do not count them as coverage.
 
-Production integration is currently uncommitted: runtime source files had
-pre-existing staged and unstaged changes. A temporary-index attempt to isolate
-only new blocks conflicted with the committed CLI version; the real index and
-working tree were not replaced. RED commits remain reachable on the active branch.
-No GREEN integration checkpoint is claimed until isolated staging is completed.
-The structural index predates these modules; run `rtt update` before the next
-feature slice. Channel watermarks and whole-CLI dry-run side-effect cleanup remain
-pending. Sprint 0 is not complete.
+GREEN integration checkpoint: `5eeaac2`. A temporary index isolated the new
+blocks from pre-existing staged and unstaged runtime edits. The isolated snapshot
+passed **26 tests in 1.25s** (queue-ingest plus SQLiteStore contracts) in constrained,
+network-disabled Docker. Existing staged runtime changes merged back cleanly;
+working files were not overwritten. The commit hook additionally included the
+updated `.rtt/context.txt` (95 files, generated 2026-12-10 18:15).
+RED commits remain reachable on the active branch. Channel watermarks and
+whole-CLI dry-run side-effect cleanup remain pending. Sprint 0 is not complete.
