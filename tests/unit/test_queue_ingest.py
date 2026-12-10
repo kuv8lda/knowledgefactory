@@ -204,10 +204,46 @@ def test_queue_window_and_fingerprint_change_never_claim_complete(tmp_path, monk
         assert list(cli._iter_videos_for_run(AppSettings(), queue=db, scan_window=5)) == []
         assert calls == [(channel, 5)]
         assert db.count() == 2
-        assert db.get_channel_watermark(channel, "old-fingerprint") is None
-        marker = db.get_channel_watermark(channel, "new-fingerprint")
-        assert marker["cursor"] is None
-        assert marker["last_complete_at"] is None
+        assert db.get_channel_watermark(channel, "old-fingerprint")["last_complete_at"] == 100
+        assert db.get_channel_watermark(channel, "new-fingerprint") is None
+
+
+@pytest.mark.parametrize("complete", [True, False])
+@pytest.mark.parametrize("empty", [True, False])
+def test_queue_completion_gate_and_interleaved_ids(tmp_path, monkeypatch, complete, empty):
+    from contextlib import contextmanager
+
+    from knowledge_factory.ingest import manifest
+
+    channel = "https://www.youtube.com/@alpha"
+    ids = [] if empty else ["abcdefghijk", "lmnopqrstuv", "wxyzABCDEFG", "HIJKLMNOPQR"]
+    monkeypatch.setattr(AppSettings, "load_sources_yaml", lambda self: SourcesYaml(youtube_channels=[channel]))
+    monkeypatch.setattr(youtube, "iter_manual_videos", lambda settings: iter([]))
+
+    @contextmanager
+    def scan(*args, **kwargs):
+        yield manifest.ScanResult(iter(ids), complete, None if complete else 4, None)
+
+    monkeypatch.setattr(manifest, "scan_channel_inventory", scan)
+    with SQLiteStore(tmp_path / "queue.sqlite3") as db:
+        fingerprint = manifest.channel_fingerprint(channel)
+        db.checkpoint_channel_scan(channel, fingerprint, ["abcdefghijk", "wxyzABCDEFG"], complete=True, cursor="wxyzABCDEFG", now=100)
+        before = db.get_channel_watermark(channel, fingerprint)
+        checkpoint = Mock(wraps=db.checkpoint_channel_scan)
+        monkeypatch.setattr(db, "checkpoint_channel_scan", checkpoint)
+        monkeypatch.setattr(db, "claim", lambda *a, **k: None)
+        assert list(cli._iter_videos_for_run(AppSettings(), queue=db)) == []
+        after = db.get_channel_watermark(channel, fingerprint)
+        assert db.count() == (2 if empty else 4)
+        for video_id in ids:
+            assert db.get(video_id) is not None
+        if complete:
+            checkpoint.assert_called_once()
+            assert after["last_complete_at"] > 100
+            assert after["cursor"] == (None if empty else ids[0])
+        else:
+            checkpoint.assert_not_called()
+            assert after == before
 
 
 def test_fetch_only_cli_accepts_explicit_scan_window(tmp_path, monkeypatch):
