@@ -6,8 +6,8 @@ import importlib
 import sqlite3
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
-from threading import Barrier, Event
 from pathlib import Path
+from threading import Barrier, Event
 from typing import Any
 
 import pytest
@@ -141,7 +141,9 @@ def test_cue_revision_foreign_key_and_timing_constraints(tmp_path: Path) -> None
 
 @pytest.mark.parametrize("operation", ["claim", "checkpoint", "retry"])
 def test_lease_clock_is_sampled_after_write_lock(
-    tmp_path: Path, monkeypatch: Any, operation: str,
+    tmp_path: Path,
+    monkeypatch: Any,
+    operation: str,
 ) -> None:
     module = importlib.import_module("knowledge_factory.core.sqlite_store")
     clock = [100.0]

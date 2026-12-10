@@ -1,0 +1,255 @@
+"""Durable SQLite queue foundation with fenced leases scoped to one step."""
+
+from __future__ import annotations
+
+import json
+import re
+import sqlite3
+import time
+from dataclasses import dataclass
+from pathlib import Path
+from types import TracebackType
+from typing import Any, Self, cast
+
+_SCHEMA = """
+CREATE TABLE queue (
+    video_id TEXT PRIMARY KEY,
+    url TEXT NOT NULL,
+    source_channel TEXT NOT NULL DEFAULT '',
+    status TEXT NOT NULL DEFAULT 'pending'
+        CHECK(status IN ('pending','fetched','quick_done','fetched_full','extracted','done','failed')),
+    retries INTEGER NOT NULL DEFAULT 0 CHECK(retries >= 0),
+    next_attempt_at REAL NOT NULL DEFAULT 0,
+    lease_owner TEXT,
+    lease_token INTEGER NOT NULL DEFAULT 0 CHECK(lease_token >= 0),
+    lease_until REAL,
+    payload_json TEXT NOT NULL DEFAULT '{}',
+    last_error TEXT,
+    external_state TEXT NOT NULL DEFAULT 'none'
+        CHECK(external_state IN ('none','prepared','submitted','in_progress','unknown','succeeded','failed')),
+    external_request_key TEXT UNIQUE,
+    batch_id TEXT,
+    CHECK((lease_owner IS NULL AND lease_until IS NULL)
+       OR (lease_owner IS NOT NULL AND lease_until IS NOT NULL))
+);
+CREATE INDEX queue_eligible ON queue(status, next_attempt_at, lease_until);
+CREATE TABLE channel_watermarks (
+    channel TEXT PRIMARY KEY,
+    source_fingerprint TEXT NOT NULL,
+    cursor TEXT,
+    last_scan_at REAL,
+    last_complete_at REAL
+);
+CREATE TABLE cues (
+    video_id TEXT NOT NULL REFERENCES queue(video_id),
+    transcript_sha256 TEXT NOT NULL,
+    cue_index INTEGER NOT NULL CHECK(cue_index >= 0),
+    start_sec REAL NOT NULL CHECK(start_sec >= 0),
+    end_sec REAL NOT NULL CHECK(end_sec > start_sec),
+    text TEXT NOT NULL,
+    PRIMARY KEY(video_id, transcript_sha256, cue_index)
+);
+CREATE TABLE mechanisms (
+    id TEXT PRIMARY KEY,
+    statement TEXT NOT NULL,
+    extractor_version TEXT NOT NULL DEFAULT '',
+    payload_json TEXT NOT NULL DEFAULT '{}'
+);
+CREATE TABLE evidence (
+    mechanism_id TEXT NOT NULL REFERENCES mechanisms(id),
+    video_id TEXT NOT NULL,
+    transcript_sha256 TEXT NOT NULL,
+    cue_index INTEGER NOT NULL,
+    quote TEXT NOT NULL,
+    verification_status TEXT NOT NULL DEFAULT 'unverified'
+        CHECK(verification_status IN ('unverified','verified','verified_fuzzy')),
+    PRIMARY KEY(mechanism_id, video_id, transcript_sha256, cue_index, quote),
+    FOREIGN KEY(video_id, transcript_sha256, cue_index)
+        REFERENCES cues(video_id, transcript_sha256, cue_index)
+);
+"""
+_NEXT = {
+    "pending": "fetched",
+    "fetched": "quick_done",
+    "quick_done": "fetched_full",
+    "fetched_full": "extracted",
+    "extracted": "done",
+}
+
+
+@dataclass(frozen=True)
+class Claim:
+    video_id: str
+    owner: str
+    token: int
+    status: str
+    payload: dict[str, Any]
+
+
+class LostLeaseError(RuntimeError):
+    """The caller no longer owns the unexpired step lease."""
+
+
+class SQLiteStore:
+    """Open explicitly; never hold a transaction across external calls."""
+
+    def __init__(self, path: Path) -> None:
+        self.path = path
+        self._connection: sqlite3.Connection | None = None
+
+    @property
+    def connection(self) -> sqlite3.Connection:
+        if self._connection is None:
+            raise RuntimeError("store must be entered before use")
+        return self._connection
+
+    def __enter__(self) -> Self:
+        if self._connection is not None:
+            raise RuntimeError("store is already open")
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        self._connection = sqlite3.connect(self.path, timeout=5)
+        self.connection.row_factory = sqlite3.Row
+        try:
+            version = self.connection.execute("PRAGMA user_version").fetchone()[0]
+            if version not in (0, 1):
+                raise ValueError(f"unsupported SQLite schema version: {version}")
+            self.connection.execute("PRAGMA foreign_keys=ON")
+            for attempt in range(4):
+                try:
+                    self.connection.execute("PRAGMA journal_mode=WAL")
+                    break
+                except sqlite3.OperationalError as error:
+                    code = getattr(error, "sqlite_errorcode", 0) & 0xFF
+                    if code not in (sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED) or attempt == 3:
+                        raise
+                    time.sleep(0.05 * (2**attempt))
+            self.connection.execute("PRAGMA synchronous=FULL")
+            self.connection.execute("BEGIN IMMEDIATE")
+            version = self.connection.execute("PRAGMA user_version").fetchone()[0]
+            if version == 0:
+                # executescript would commit before executing the schema.
+                for statement in _SCHEMA.split(";"):
+                    if statement.strip():
+                        self.connection.execute(statement)
+                self.connection.execute("PRAGMA user_version=1")
+            elif version != 1:
+                raise ValueError(f"unsupported SQLite schema version: {version}")
+            self.connection.commit()
+        except BaseException:
+            self.connection.rollback()
+            self.connection.close()
+            self._connection = None
+            raise
+        return self
+
+    def __exit__(
+        self,
+        exc_type: type[BaseException] | None,
+        exc: BaseException | None,
+        traceback: TracebackType | None,
+    ) -> None:
+        self.connection.close()
+        self._connection = None
+
+    def enqueue(self, video_id: str, *, channel: str = "") -> None:
+        if re.fullmatch(r"[A-Za-z0-9_-]{11}", video_id) is None:
+            raise ValueError("invalid YouTube video_id")
+        with self.connection:
+            self.connection.execute(
+                "INSERT INTO queue(video_id,url,source_channel) VALUES (?,?,?) "
+                "ON CONFLICT(video_id) DO NOTHING",
+                (video_id, f"https://www.youtube.com/watch?v={video_id}", channel),
+            )
+
+    def count(self) -> int:
+        return int(self.connection.execute("SELECT count(*) FROM queue").fetchone()[0])
+
+    def get(self, video_id: str) -> dict[str, Any] | None:
+        row = self.connection.execute(
+            "SELECT * FROM queue WHERE video_id=?", (video_id,)
+        ).fetchone()
+        if row is None:
+            return None
+        result = dict(row)
+        result["payload"] = json.loads(result.pop("payload_json"))
+        return result
+
+    def claim(
+        self, owner: str, *, now: float | None = None, lease_seconds: float = 1800
+    ) -> Claim | None:
+        if not owner or lease_seconds <= 0:
+            raise ValueError("owner and positive lease duration are required")
+        with self.connection:
+            self.connection.execute("BEGIN IMMEDIATE")
+            now = time.time() if now is None else now
+            # Only one active step across all rows, not merely one owner per row.
+            active = self.connection.execute(
+                "SELECT 1 FROM queue WHERE lease_until>? LIMIT 1", (now,)
+            ).fetchone()
+            if active:
+                return None
+            row = self.connection.execute(
+                "SELECT * FROM queue WHERE status NOT IN ('done','failed') "
+                "AND next_attempt_at<=? AND (lease_until IS NULL OR lease_until<=?) "
+                "AND external_state='none' ORDER BY rowid LIMIT 1",
+                (now, now),
+            ).fetchone()
+            if row is None:
+                return None
+            token = int(row["lease_token"]) + 1
+            self.connection.execute(
+                "UPDATE queue SET lease_owner=?,lease_token=?,lease_until=? WHERE video_id=?",
+                (owner, token, now + lease_seconds, row["video_id"]),
+            )
+            return Claim(
+                row["video_id"], owner, token, row["status"], json.loads(row["payload_json"])
+            )
+
+    def _require_lease(self, claim: Claim, now: float) -> sqlite3.Row:
+        row = self.connection.execute(
+            "SELECT * FROM queue WHERE video_id=? AND lease_owner=? "
+            "AND lease_token=? AND lease_until>? AND status=?",
+            (claim.video_id, claim.owner, claim.token, now, claim.status),
+        ).fetchone()
+        if row is None:
+            raise LostLeaseError("step lease expired or superseded")
+        return cast(sqlite3.Row, row)
+
+    def checkpoint(
+        self, claim: Claim, status: str, payload: dict[str, Any], *, now: float | None = None
+    ) -> None:
+        encoded = json.dumps(payload, ensure_ascii=False, allow_nan=False)
+        with self.connection:
+            self.connection.execute("BEGIN IMMEDIATE")
+            now = time.time() if now is None else now
+            self._require_lease(claim, now)
+            if _NEXT.get(claim.status) != status:
+                raise ValueError("checkpoint must advance exactly one queue step")
+            self.connection.execute(
+                "UPDATE queue SET status=?,payload_json=?,lease_owner=NULL,lease_until=NULL,"
+                "retries=0,next_attempt_at=0,last_error=NULL WHERE video_id=?",
+                (status, encoded, claim.video_id),
+            )
+
+    def retry(
+        self,
+        claim: Claim,
+        error: str,
+        *,
+        now: float | None = None,
+        delay_seconds: float = 60,
+        max_retries: int = 3,
+    ) -> None:
+        if delay_seconds < 0 or max_retries < 1:
+            raise ValueError("retry delay must be nonnegative and retry cap positive")
+        with self.connection:
+            self.connection.execute("BEGIN IMMEDIATE")
+            now = time.time() if now is None else now
+            row = self._require_lease(claim, now)
+            retries = int(row["retries"]) + 1
+            status = "failed" if retries >= max_retries else claim.status
+            self.connection.execute(
+                "UPDATE queue SET status=?,retries=?,next_attempt_at=?,last_error=?,"
+                "lease_owner=NULL,lease_until=NULL WHERE video_id=?",
+                (status, retries, now + delay_seconds, error, claim.video_id),
+            )

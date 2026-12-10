@@ -4,6 +4,8 @@ Status: manifest tests, real-child SIGKILL regression, lint, types and independe
 review are green. Real enumeration visited all 210 sources: 208 succeeded, 2 returned
 HTTP 404; the manifest is explicitly incomplete. Sprint 0 is not complete.
 
+Next slice: [SQLite queue foundation evidence](sprint-0-sqlite.tdd.md).
+
 ## Approved scope and environment
 
 Enumerate the staged `config/sources.yaml` snapshot chosen by the owner without
