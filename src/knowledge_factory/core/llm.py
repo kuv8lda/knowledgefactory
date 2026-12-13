@@ -40,6 +40,17 @@ class LlmClient:
             time.sleep(self._min_interval_s - elapsed)
         self._last_call_at = time.monotonic()
 
+    def embed(self, text: str, *, model: str) -> dict[str, Any]:
+        """One measured embedding request; caller must reserve its budget first.
+
+        An uncertain response must not be retried automatically, including by the SDK.
+        """
+        self._throttle()
+        response = self.client.with_options(max_retries=0).embeddings.create(
+            input=text, model=model, encoding_format="float", timeout=60
+        )
+        return response.model_dump()
+
     def chat(
         self,
         prompt: str,

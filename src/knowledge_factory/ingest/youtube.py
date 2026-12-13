@@ -4,11 +4,13 @@ from __future__ import annotations
 import html
 import json
 import logging
+import math
 import os
 import re
 import shutil
 import subprocess
 import tempfile
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
@@ -264,13 +266,23 @@ def _parse_subtitle_cues(raw: str) -> tuple[TranscriptCue, ...]:
     return tuple(cues)
 
 
-def fetch_cued_transcript(url: str, settings: AppSettings) -> CuedTranscript:
+def fetch_cued_transcript(
+    url: str,
+    settings: AppSettings,
+    *,
+    sleep_subtitles: float | None = None,
+    download: Callable[..., tuple[int, str, str]] | None = None,
+) -> CuedTranscript:
     """Fetch timed subtitles only; never use legacy files or local Whisper."""
+    if sleep_subtitles is not None and (not math.isfinite(sleep_subtitles) or sleep_subtitles < 0):
+        raise ValueError("sleep_subtitles must be finite and nonnegative")
+    pause_args = ["--sleep-subtitles", str(sleep_subtitles)] if sleep_subtitles is not None else []
     video_id = extract_video_id(url)
     with tempfile.TemporaryDirectory(prefix="kf_cues_") as tmp:
         output = str(Path(tmp) / f"{video_id}.%(ext)s")
-        rc, _, _ = run_yt_dlp_retries(
+        rc, _, _ = (download or run_yt_dlp_retries)(
             [
+                *pause_args,
                 "--write-subs",
                 "--write-auto-subs",
                 "--sub-langs",
