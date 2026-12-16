@@ -56,8 +56,5 @@ backups/
 config.local/*
 !config.local/.env.example
 
-# rtt
-.rtt/
-
 # claude
 .claude/
