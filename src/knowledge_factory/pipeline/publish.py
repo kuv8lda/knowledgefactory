@@ -1,14 +1,22 @@
-"""Публикация: data/digests/YYYY-MM-DD.md + index.md с мерджем по URL."""
+"""Публикация: data/digests/YYYY-MM-DD.md + index.md с мерджем по URL.
+
+Вариант А (Навигатор):
+- Записывает processed_urls + learned_tags.
+- В дайджесте: annotation + теги.
+- save_knowledge / knowledge_base — удалено.
+"""
+
 from __future__ import annotations
 
 import logging
 import re
+from collections.abc import Iterable
 from dataclasses import dataclass
-from datetime import date, datetime, timezone
+from datetime import UTC, date, datetime
 from pathlib import Path
-from typing import Iterable
 
 from ..core import paths as _paths
+from .tag import AnnotatedVideo
 
 logger = logging.getLogger(__name__)
 
@@ -24,6 +32,7 @@ class DigestEntry:
     published_at: date | None
     annotation: str
     tags: list[str]
+    title: str = ""
     # Для сортировки: ISO-строка даты (YYYY-MM-DD) или пусто
     published_date_iso: str = ""
 
@@ -55,6 +64,10 @@ def _fmt_duration(duration_s: int | None) -> str:
 
 def _entry_to_block(e: DigestEntry) -> str:
     line1 = f"- `{e.url}`"
+    title_line = ""
+    title = (e.title or "").strip()
+    if title:
+        title_line = "  **" + title.replace("\n", " ") + "**"
     meta_parts: list[str] = []
     if e.channel_name:
         meta_parts.append(e.channel_name)
@@ -68,7 +81,11 @@ def _entry_to_block(e: DigestEntry) -> str:
     tags_line = ""
     if e.tags:
         tags_line = "  Теги: " + ", ".join(f"`{t}`" for t in e.tags)
-    blocks = [line1, line2, line3]
+    blocks = [line1]
+    if title_line:
+        blocks.append(title_line)
+    blocks.append(line2)
+    blocks.append(line3)
     if tags_line:
         blocks.append(tags_line)
     return "\n".join(blocks)
@@ -81,7 +98,8 @@ def _parse_digest(path: Path) -> list[DigestEntry]:
     entries: list[DigestEntry] = []
     current: DigestEntry | None = None
     annotation_lines: list[str] = []
-    lines_since_url = 0
+    title_parsed = False
+    meta_parsed = False
     for raw_line in text.splitlines():
         line = raw_line.rstrip()
         m = _URL_LINE_RE.match(line)
@@ -97,13 +115,14 @@ def _parse_digest(path: Path) -> list[DigestEntry]:
                 published_at=None,
                 annotation="",
                 tags=[],
+                title="",
             )
             annotation_lines = []
-            lines_since_url = 0
+            title_parsed = False
+            meta_parsed = False
             continue
         if current is None:
             continue
-        lines_since_url += 1
         indented = line.startswith("  ")
         stripped = line.strip()
         if not stripped:
@@ -113,7 +132,15 @@ def _parse_digest(path: Path) -> list[DigestEntry]:
             tags = re.findall(r"`([^`]+)`", raw)
             current.tags = [t.strip() for t in tags if t.strip()]
             continue
-        if indented and lines_since_url == 1:
+        if indented and not title_parsed and stripped.startswith("**") and stripped.endswith("**"):
+            current.title = stripped.strip("*").strip()
+            title_parsed = True
+            continue
+        # Первая строка метаданных встречается максимум один раз — после неё уже не пытаемся
+        # переинтерпретировать обычные строки аннотации как метаданные.
+        if indented and not meta_parsed:
+            title_parsed = True  # заголовка не было — не ждём его после метаданных
+            meta_parsed = True
             if stripped == "(нет метаданных)":
                 continue
             parts = [p.strip() for p in stripped.split("·")]
@@ -138,9 +165,9 @@ def _parse_digest(path: Path) -> list[DigestEntry]:
                                 mnt = int(hm.group(2) or 0)
                                 current.duration_min = h * 60 + mnt
                         else:
-                            mnt = re.match(r"(\d+)\s*мин", p)
-                            if mnt:
-                                current.duration_min = int(mnt.group(1))
+                            minute_match = re.match(r"(\d+)\s*мин", p)
+                            if minute_match:
+                                current.duration_min = int(minute_match.group(1))
                     except Exception:
                         pass
                     continue
@@ -159,7 +186,7 @@ def _to_date_iso(value: object) -> str:
     if value is None:
         return ""
     if isinstance(value, datetime):
-        return value.astimezone(timezone.utc).date().isoformat()
+        return value.astimezone(UTC).date().isoformat()
     if isinstance(value, date):
         return value.isoformat()
     if isinstance(value, str):
@@ -176,6 +203,7 @@ def annotated_to_digest_entry(
     published_at: object,
     annotation: str,
     tags: list[str],
+    title: str = "",
 ) -> DigestEntry:
     date_iso = _to_date_iso(published_at)
     published_date: date | None = None
@@ -197,6 +225,7 @@ def annotated_to_digest_entry(
         published_at=published_date,
         annotation=annotation or "",
         tags=list(tags),
+        title=title or "",
         published_date_iso=date_iso,
     )
 
@@ -234,7 +263,11 @@ def merge_and_write_digest(
     )
     day_date = day or date.today()
     header = f"# Дайджест знаний · {day_date.isoformat()}\n\n"
-    body = "\n\n".join(_entry_to_block(e) for e in sorted_entries) if sorted_entries else "_Нет обработанных видео за день._\n"
+    body = (
+        "\n\n".join(_entry_to_block(e) for e in sorted_entries)
+        if sorted_entries
+        else "_Нет обработанных видео за день._\n"
+    )
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(header + body + "\n", encoding="utf-8")
     logger.info("Записан дайджест %s (%d записей)", path, len(sorted_entries))
@@ -270,9 +303,55 @@ def rebuild_index(digests_dir: Path | None = None) -> Path:
     return index_path
 
 
+def telegram_message(annotated: AnnotatedVideo) -> str:
+    """Render an annotated item in Telegram's HTML subset."""
+    from html import escape
+
+    from ..publish.telegram import _markdown_to_telegram_html
+
+    title = escape(annotated.title or annotated.channel_name or "Без названия")
+    annotation = _markdown_to_telegram_html(annotated.annotation)
+    url = escape(annotated.url, quote=True)
+    tags = escape(", ".join(annotated.tags))
+    return (
+        f'📹 <b>{title}</b>\n{annotation}\n<a href="{url}">Смотреть</a>\nТеги: <code>{tags}</code>'
+    )
+
+
+def publish(annotated: AnnotatedVideo) -> None:
+    """Публикуем одно видео: добавляем в digest дня + пишем state."""
+    date_iso = _to_date_iso(annotated.published_at)
+    day: date | None = None
+    if date_iso:
+        try:
+            day = date.fromisoformat(date_iso)
+        except Exception:
+            day = None
+    entry = annotated_to_digest_entry(
+        url=annotated.url,
+        channel_name=annotated.channel_name,
+        duration_s=annotated.duration_s,
+        published_at=annotated.published_at,
+        annotation=annotated.annotation,
+        tags=annotated.tags,
+        title=annotated.title,
+    )
+    merge_and_write_digest([entry], day=day)
+    from ..core.config import get_settings
+    from ..publish.telegram import send_to_telegram
+
+    settings = get_settings()
+    if (settings.telegram_bot_token or settings.telegram.bot_token) and (
+        settings.telegram_channel_id or settings.telegram.channel_id
+    ):
+        if not send_to_telegram(telegram_message(annotated), annotated.url, settings):
+            raise RuntimeError("Telegram publication failed")
+
+
 __all__ = [
     "DigestEntry",
     "annotated_to_digest_entry",
     "merge_and_write_digest",
+    "publish",
     "rebuild_index",
 ]

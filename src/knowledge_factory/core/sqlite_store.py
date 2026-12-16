@@ -341,6 +341,7 @@ class SQLiteStore:
         now: float | None = None,
         delay_seconds: float = 60,
         max_retries: int = 3,
+        error_class: str | None = None,
     ) -> None:
         if delay_seconds < 0 or max_retries < 1:
             raise ValueError("retry delay must be nonnegative and retry cap positive")
@@ -350,8 +351,11 @@ class SQLiteStore:
             row = self._require_lease(claim, now)
             retries = int(row["retries"]) + 1
             status = "failed" if retries >= max_retries else claim.status
+            payload = json.loads(row["payload_json"])
+            if error_class is not None:
+                payload["error_class"] = error_class
             self.connection.execute(
-                "UPDATE queue SET status=?,retries=?,next_attempt_at=?,last_error=?,"
+                "UPDATE queue SET status=?,retries=?,next_attempt_at=?,last_error=?,payload_json=?,"
                 "lease_owner=NULL,lease_until=NULL WHERE video_id=?",
-                (status, retries, now + delay_seconds, error, claim.video_id),
+                (status, retries, now + delay_seconds, error, json.dumps(payload), claim.video_id),
             )

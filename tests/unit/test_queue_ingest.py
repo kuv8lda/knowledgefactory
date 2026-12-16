@@ -132,6 +132,59 @@ def test_failed_download_is_not_no_subtitles(monkeypatch):
         youtube.fetch_cued_transcript("https://www.youtube.com/watch?v=abcdefghijk", AppSettings())
 
 
+@pytest.mark.parametrize("suffix", ["vtt", "srt"])
+def test_nonzero_download_returns_valid_cues(suffix):
+    raw = transcript().raw if suffix == "vtt" else "1\n00:00:01,000 --> 00:00:03,000\nfresh words\n"
+
+    def download(args, settings, timeout):
+        output = Path(args[args.index("-o") + 1].replace("%(ext)s", f"ru.{suffix}"))
+        output.write_text(raw)
+        return (
+            1,
+            "",
+            "ERROR: Unable to download video subtitles for 'en': HTTP Error 429: Too Many Requests",
+        )
+
+    got = youtube.fetch_cued_transcript("abcdefghijk", AppSettings(), download=download)
+    assert got.raw == raw
+    assert got.format == suffix
+    assert got.cues == transcript().cues
+
+
+def test_nonzero_download_uses_valid_cues_after_malformed_sibling():
+    def download(args, settings, timeout):
+        output = args[args.index("-o") + 1]
+        Path(output.replace("%(ext)s", "aa.vtt")).write_text(
+            "WEBVTT\n\n00:00:03.000 --> 00:00:01.000\nbad\n"
+        )
+        Path(output.replace("%(ext)s", "ru.vtt")).write_text(transcript().raw)
+        return 1, "", "HTTP Error 429: Too Many Requests"
+
+    got = youtube.fetch_cued_transcript("abcdefghijk", AppSettings(), download=download)
+    assert got.raw == transcript().raw
+    assert got.cues == transcript().cues
+
+
+def test_nonzero_download_without_cues_remains_error():
+    def download(args, settings, timeout):
+        Path(args[args.index("-o") + 1].replace("%(ext)s", "ru.vtt")).write_text("WEBVTT\n")
+        return 1, "", "HTTP Error 429: Too Many Requests"
+
+    with pytest.raises(RuntimeError, match="subtitle download"):
+        youtube.fetch_cued_transcript("abcdefghijk", AppSettings(), download=download)
+
+
+def test_zero_download_with_only_malformed_subtitle_remains_parse_error():
+    def download(args, settings, timeout):
+        Path(args[args.index("-o") + 1].replace("%(ext)s", "ru.vtt")).write_text(
+            "WEBVTT\n\n00:00:03.000 --> 00:00:01.000\nbad\n"
+        )
+        return 0, "", ""
+
+    with pytest.raises(ValueError, match="subtitle"):
+        youtube.fetch_cued_transcript("abcdefghijk", AppSettings(), download=download)
+
+
 def test_queue_scans_all_ids_without_playlist_order_assumption(tmp_path, monkeypatch):
     import json
     import subprocess

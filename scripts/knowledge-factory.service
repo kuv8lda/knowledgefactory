@@ -1,0 +1,12 @@
+[Unit]
+Description=Knowledge Factory daily pipeline
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=knowledge-factory
+WorkingDirectory=/home/knowledge-factory/projects/knowledge_factory
+ExecStart=/home/knowledge-factory/projects/knowledge_factory/scripts/run_daily.sh
+Restart=on-failure
+RestartSec=300

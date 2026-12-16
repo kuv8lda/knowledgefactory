@@ -10,7 +10,7 @@
    - RSS-фиды (пусто по умолчанию).
 2. **Tag + Annotate.** Один вызов LLM (OpenRouter) на видео:
    - выбирает 1–3 тега из `config/topics.yaml`;
-   - пишет аннотацию в 2–3 предложения на русском.
+   - пишет аннотацию в 2–3 предложения на английском (теги тоже английские).
 3. **Publish.** Записывает результат в файл дня `data/digests/YYYY-MM-DD.md` (плоский список) и обновляет `index.md`.
 
 Без эмбеддингов, без кластеризации, без RAG.
@@ -85,9 +85,10 @@ Cookies протухают раз в 1–2 недели. При ошибке а�
 # Дайджест знаний · 2026-09-19
 
 - `https://youtube.com/watch?v=xxx`
+  **Название видео**
   Канал · 15 мин · 2026-09-17
-  Краткая аннотация в 2-3 предложения.
-  Теги: `биология`, `тренировки`, `здоровье`
+  Short annotation in 2-3 sentences.
+  Теги: `biology`, `discipline_routine`
 ```
 
 `data/digests/index.md` — сводка всех дайджестов:
@@ -209,3 +210,33 @@ uv run pytest tests/unit -q
 ```
 
 Линтер: ruff, line-length 100. Типы — mypy (strict).
+
+### Telegram
+
+Укажите `TELEGRAM_BOT_TOKEN` и `TELEGRAM_CHANNEL_ID` в `config.local/.env`.
+Бот должен иметь право публиковать сообщения в канале. Не добавляйте реальные
+токены в git. `scripts/alert.sh` использует те же переменные для аварийных оповещений.
+
+### Whisper fallback
+
+Для локальной транскрипции установите `uv sync --extra whisper` и системный
+`ffmpeg`, затем включите `transcription.fallback_to_whisper` в `config/settings.yaml`.
+Используется CPU-модель tiny int8; при первом запуске она скачивается, а на VPS с
+1 ГБ RAM обработка может работать медленно или не поместиться в память.
+
+### systemd
+
+Укажите правильные пути и пользователя в `scripts/knowledge-factory.service`,
+скопируйте оба unit-файла в `/etc/systemd/system/`, затем выполните
+`sudo systemctl daemon-reload` и `sudo systemctl enable --now knowledge-factory.timer`.
+Расписание — 06:30 в часовом поясе сервера; журнал доступен через
+`journalctl -u knowledge-factory`. При ошибке запуск повторяется через 300 секунд.
+
+
+## Проверка на VPS
+
+Из корня проекта выполните `scripts/verify_vps.sh`. Скрипт проверяет systemd timer,
+свободное место, OpenRouter, Telegram, yt-dlp с cookies, ffmpeg и `kf test --limit 1`.
+Он отправляет тестовое сообщение в канал и пытается удалить его; при ошибке удаления
+проверьте канал вручную. Для dry-run создаётся временный каталог с копией конфигурации,
+рабочий `data/` не изменяется. Ключи и cookies должны находиться в `config.local/`.

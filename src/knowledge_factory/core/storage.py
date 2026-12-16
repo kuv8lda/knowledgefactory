@@ -1,12 +1,15 @@
 """Сохранение и загрузка JSON/JSONL, транскриптов, состояния."""
+
 from __future__ import annotations
 
 import hashlib
 import json
+import os
 import re
-from datetime import datetime, timezone
+import tempfile
+from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import yaml
 
@@ -17,22 +20,24 @@ logger = __import__("logging").getLogger(__name__)
 
 # --- Хеши URL ---
 
+
 def url_sha256(url: str) -> str:
     normalized = re.sub(r"https?://(www\.)?", "", url).rstrip("/")
     return hashlib.sha256(normalized.encode("utf-8")).hexdigest()[:16]
 
 
 def _utcnow_iso() -> str:
-    return datetime.now(timezone.utc).isoformat()
+    return datetime.now(UTC).isoformat()
 
 
 # --- Низкоуровневые JSON/JSONL ---
+
 
 def load_json(path: Path) -> dict[str, Any] | list[Any]:
     if not path.exists():
         return {}
     try:
-        return json.loads(path.read_text(encoding="utf-8"))
+        return cast("dict[str, Any] | list[Any]", json.loads(path.read_text(encoding="utf-8")))
     except Exception as e:
         logger.error("Не удалось прочитать JSON %s: %s", path, e)
         return {}
@@ -68,7 +73,56 @@ def append_jsonl(path: Path, record: dict[str, Any]) -> None:
         f.write(json.dumps(record, ensure_ascii=False) + "\n")
 
 
+def load_telegram_sent() -> dict[str, dict[str, Any]]:
+    return {
+        str(row["url_sha256"]): row
+        for row in load_jsonl(_paths.state_dir() / "telegram_sent.jsonl")
+        if "url_sha256" in row
+    }
+
+
+def is_telegram_sent(url: str) -> bool:
+    return url_sha256(url) in load_telegram_sent()
+
+
+def mark_telegram_sent(url: str, message_id: int | None, chat_id: str) -> None:
+    path = _paths.state_dir() / "telegram_sent.jsonl"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    record = {
+        "url_sha256": url_sha256(url),
+        "url": url,
+        "message_id": message_id,
+        "chat_id": str(chat_id),
+        "sent_at": _utcnow_iso(),
+    }
+    data = (json.dumps(record, ensure_ascii=False) + "\n").encode()
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
+    try:
+        if os.write(fd, data) != len(data):
+            raise OSError("Incomplete Telegram state write")
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+
+def clear_telegram_ambiguous(url: str) -> None:
+    path = _paths.state_dir() / "telegram_ambiguous.jsonl"
+    if not path.exists():
+        return
+    rows = [row for row in load_jsonl(path) if row.get("url_sha256") != url_sha256(url)]
+    fd, name = tempfile.mkstemp(dir=path.parent, prefix=".telegram_")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            for row in rows:
+                f.write(json.dumps(row, ensure_ascii=False) + "\n")
+        os.replace(name, path)
+    finally:
+        if os.path.exists(name):
+            os.unlink(name)
+
+
 # --- processed_urls ---
+
 
 def load_processed() -> set[str]:
     rows = load_jsonl(_paths.processed_urls_file())
@@ -84,10 +138,12 @@ def load_processed() -> set[str]:
 def mark_processed(url: str, sha: str | None = None, meta: dict[str, Any] | None = None) -> None:
     if sha is None:
         sha = url_sha256(url)
-    record = {
+    record: dict[str, Any] = {
         "sha256": sha,
         "url": url,
         "ts": _utcnow_iso(),
+        "stage": "tagged_and_published",
+        "prompt_version": meta.pop("prompt_version", "v1") if meta else "v1",
     }
     if meta:
         record.update({k: v for k, v in meta.items() if k not in record})
@@ -95,6 +151,7 @@ def mark_processed(url: str, sha: str | None = None, meta: dict[str, Any] | None
 
 
 # --- no_subtitles ---
+
 
 def load_no_subtitles() -> list[dict[str, Any]]:
     return load_jsonl(_paths.no_subtitles_file())
@@ -151,6 +208,7 @@ def export_no_subtitles_txt() -> Path:
 
 # --- learned_tags ---
 
+
 def load_learned_tags() -> list[dict[str, Any]]:
     file = _paths.learned_tags_file()
     if not file.exists():
@@ -177,19 +235,25 @@ def add_learned_tags(new_tags: list[str], context_url: str = "") -> None:
         name = str(t).strip().lower()
         if not name or name in existing_names:
             continue
-        existing.append({"name": name, "first_seen": ts, "seen_count": 1, "examples": [context_url] if context_url else []})
+        existing.append(
+            {
+                "name": name,
+                "first_seen": ts,
+                "seen_count": 1,
+                "examples": [context_url] if context_url else [],
+            }
+        )
         existing_names.add(name)
         added += 1
     if added == 0:
         return
     file.parent.mkdir(parents=True, exist_ok=True)
-    file.write_text(
-        yaml.safe_dump(existing, allow_unicode=True, sort_keys=False), encoding="utf-8"
-    )
+    file.write_text(yaml.safe_dump(existing, allow_unicode=True, sort_keys=False), encoding="utf-8")
     logger.info("Добавлено %s новых предложенных тегов в learned_tags.yaml", added)
 
 
 # --- Транскрипты (JSON) ---
+
 
 def transcript_path(video_id: str) -> Path:
     return _paths.transcripts_dir() / f"{video_id}.json"
@@ -233,21 +297,21 @@ def load_transcript(video_id: str) -> dict[str, Any] | None:
 
 
 __all__ = [
-    "url_sha256",
-    "load_json",
-    "save_json",
-    "load_jsonl",
-    "append_jsonl",
-    "load_processed",
-    "mark_processed",
-    "load_no_subtitles",
-    "no_subtitles_urls",
-    "add_no_subtitle",
-    "remove_no_subtitle",
-    "export_no_subtitles_txt",
-    "load_learned_tags",
     "add_learned_tags",
-    "transcript_path",
-    "save_transcript",
+    "add_no_subtitle",
+    "append_jsonl",
+    "export_no_subtitles_txt",
+    "load_json",
+    "load_jsonl",
+    "load_learned_tags",
+    "load_no_subtitles",
+    "load_processed",
     "load_transcript",
+    "mark_processed",
+    "no_subtitles_urls",
+    "remove_no_subtitle",
+    "save_json",
+    "save_transcript",
+    "transcript_path",
+    "url_sha256",
 ]

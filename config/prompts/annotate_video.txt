@@ -1,21 +1,29 @@
-Ты — ассистент, который обрабатывает видео для персонального навигатора знаний.
+You are a knowledge curator. Create a CONCRETE annotation of a YouTube video.
 
-Вот транскрипт видео:
+Video title: {title}
+Channel: {channel}
+
+The title states the main subject of the video. The annotation must cover that main subject.
+Do not summarize only a side topic that appears in a part of the transcript.
+
+Transcript:
 {transcript}
 
-Вот список доступных тегов с описаниями:
+Available topics (choose 1-3 most relevant). Use ONLY the tag name, exactly as written before the colon, without the description:
 {topics}
 
-Задача:
-1. Выбери 1-3 тега из списка, которые подходят к видео.
-2. Если ни один не подходит — предложи новый тег (одно слово или короткая фраза на русском).
-3. Напиши краткую аннотацию (2-3 предложения) на русском.
+Write a CONCRETE annotation (2-3 sentences, in English).
+Include: main thesis + 1-2 concrete details (numbers, examples, steps).
+Avoid generic phrases like "the video is about..." or "the author emphasizes...".
 
-Ответ в формате JSON:
-{{
-  "tags": ["биология", "тренировки"],
+BAD: "The video is about personal transformation. The author emphasizes responsibility."
+GOOD: "The author shares 3 rules for reading 250 books: read what interests you, fixed morning time, don't finish boring books (10% rule). Mentions 'Antifragile' by Taleb and how he discovered it twice."
+
+Output JSON only:
+{
+  "tags": ["tag_name_1", "tag_name_2"],
   "new_tags": [],
-  "annotation": "..."
-}}
+  "annotation": "2-3 concrete sentences"
+}
 
-НЕ включай в ответ внутренние рассуждения. Только JSON.
+Do NOT include internal reasoning. Only JSON.

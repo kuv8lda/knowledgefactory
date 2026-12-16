@@ -1,18 +1,30 @@
-"""Тегирование + аннотация одного видео. Один LLM-вызов на одно видео."""
+"""Аннотация видео: LLM -> теги + 2-3 предложения.
+
+Вариант А (Навигатор):
+- Простая схема: tags[], new_tags[], annotation (2-3 предложения).
+- clean_transcript + smart_truncate до LLM.
+- response_format={"type": "json_object"}.
+- prompt_version="v1" пишет mark_processed (core/storage.py).
+"""
+
 from __future__ import annotations
 
 import logging
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any
 
-from ..core import paths as _paths
-from ..core import storage as _storage
-from ..core.config import AppSettings, Topic, get_settings
+from ..core.config import Topic
 from ..core.llm import LlmClient
-from ..core.text import parse_annotation_response
+from ..core.paths import prompts_dir
+from ..core.text import clean_transcript, parse_annotation_response, smart_truncate
 from ..ingest.youtube import VideoWithTranscript
 
 logger = logging.getLogger(__name__)
+
+
+class AnnotationError(RuntimeError):
+    """LLM вернул невалидный ответ."""
 
 
 @dataclass(slots=True)
@@ -25,21 +37,41 @@ class AnnotatedVideo:
     published_at: Any
     annotation: str
     tags: list[str]
-    new_tags: list[str]
+    new_tags: list[str] = field(default_factory=list)
+
+
+def load_prompt_template(path: Path | None = None) -> str:
+    """Загрузка промпта annotate_video.txt из prompts_dir/."""
+    p = path or prompts_dir() / "annotate_video.txt"
+    if not p.exists():
+        raise FileNotFoundError(f"Prompt template not found: {p}")
+    return p.read_text(encoding="utf-8")
 
 
 def _topics_block(topics: list[Topic]) -> str:
     lines: list[str] = []
     for t in topics:
-        lines.append(f"- {t.name}: {t.description}")
-    return "\n".join(lines) or "(список пуст)"
+        if isinstance(t, dict):
+            tag = t.get("tag") or t.get("name") or ""
+            desc = t.get("description") or ""
+        else:
+            tag = getattr(t, "tag", None) or getattr(t, "name", "") or ""
+            desc = getattr(t, "description", "") or ""
+        if desc:
+            lines.append(f"- {tag}: {desc}")
+        elif tag:
+            lines.append(f"- {tag}")
+    return "\n".join(lines)
 
 
-def load_prompt_template() -> str:
-    file = _paths.prompts_dir() / "annotate_video.txt"
-    if not file.exists():
-        raise FileNotFoundError(f"Промпт не найден: {file}")
-    return file.read_text(encoding="utf-8")
+def _normalize_tags(tags: list[str]) -> list[str]:
+    """Оставляем только имя тега: LLM иногда копирует строку 'name: description'."""
+    out: list[str] = []
+    for t in tags:
+        name = str(t).split(":", 1)[0].strip()
+        if name and name not in out:
+            out.append(name)
+    return out
 
 
 def annotate_one(
@@ -49,20 +81,41 @@ def annotate_one(
     topics: list[Topic],
     prompt_template: str | None = None,
 ) -> AnnotatedVideo:
+    """Аннотация одного видео. Выбрасывает AnnotationError при ошибке парсинга."""
     template = prompt_template or load_prompt_template()
-    transcript_excerpt = (video.transcript or "").strip()[:15000]
+    cleaned = clean_transcript(video.transcript or "")
+    cfg = llm.settings.annotation
+    transcript_excerpt = smart_truncate(
+        cleaned,
+        min_chars=cfg.min_chars,
+        max_chars=cfg.max_chars,
+        head_pct=cfg.head_pct,
+        tail_pct=cfg.tail_pct,
+    )
     topics_txt = _topics_block(topics)
-    prompt = template.format(transcript=transcript_excerpt, topics=topics_txt)
-    raw = llm.chat(prompt, temperature=0.3, max_tokens=1200)
-    parsed = parse_annotation_response(raw, fallback_transcript_excerpt=video.transcript or "")
-    tags = list(parsed["tags"])
-    new_tags = list(parsed["new_tags"])
-    annotation = str(parsed["annotation"]).strip()
-    if new_tags:
-        try:
-            _storage.add_learned_tags(new_tags, context_url=video.url)
-        except Exception as e:
-            logger.warning("Не удалось записать learned_tags: %s", e)
+    prompt = (
+        template.replace("{title}", (video.title or "").strip() or "(unknown)")
+        .replace("{channel}", (video.channel_name or "").strip() or "(unknown)")
+        .replace("{transcript}", transcript_excerpt)
+        .replace("{topics}", topics_txt)
+    )
+
+    try:
+        raw = llm.chat(
+            prompt,
+            response_format={"type": "json_object"},
+            temperature=0.2,
+            max_tokens=4096,
+        )
+    except Exception as e:
+        logger.warning("LLM ошибка на %s: %s", video.video_id, e)
+        raise AnnotationError(f"LLM call failed: {e}") from e
+
+    parsed = parse_annotation_response(raw)
+    if parsed is None:
+        logger.error("Не удалось распарсить ответ на %s", video.video_id)
+        raise AnnotationError("Failed to parse LLM response")
+
     return AnnotatedVideo(
         url=video.url,
         video_id=video.video_id,
@@ -70,43 +123,46 @@ def annotate_one(
         channel_name=video.channel_name,
         duration_s=video.duration_s,
         published_at=video.published_at,
-        annotation=annotation,
-        tags=tags,
-        new_tags=new_tags,
+        annotation=parsed["annotation"],
+        tags=_normalize_tags(parsed["tags"]),
+        new_tags=parsed["new_tags"],
     )
 
 
 def annotate_many(
     videos: list[VideoWithTranscript],
-    settings: AppSettings | None = None,
-    llm: LlmClient | None = None,
+    *,
+    llm: LlmClient,
+    topics: list[Topic],
 ) -> list[AnnotatedVideo]:
-    settings = settings or get_settings()
-    llm = llm or LlmClient(settings)
-    topics = settings.load_topics()
-    template = load_prompt_template()
+    """Аннотация пачки. Пропускает плохие ответы (AnnotationError, Exception)."""
     results: list[AnnotatedVideo] = []
-    for i, v in enumerate(videos, 1):
-        logger.info("[%d/%d] Аннотация %s", i, len(videos), v.video_id)
+    total = len(videos)
+    for i, v in enumerate(videos, start=1):
         try:
-            results.append(annotate_one(v, llm=llm, topics=topics, prompt_template=template))
-        except Exception as e:
-            logger.error("Ошибка аннотации %s: %s; используем fallback 200 симв", v.url, e)
-            fallback_ann = (v.transcript or "").replace("\n", " ")[:200].strip()
-            results.append(
-                AnnotatedVideo(
-                    url=v.url,
-                    video_id=v.video_id,
-                    title=v.title,
-                    channel_name=v.channel_name,
-                    duration_s=v.duration_s,
-                    published_at=v.published_at,
-                    annotation=fallback_ann,
-                    tags=[],
-                    new_tags=[],
-                )
+            logger.info("[%d/%d] Аннотация %s", i, total, v.video_id)
+            results.append(annotate_one(v, llm=llm, topics=topics))
+        except AnnotationError as e:
+            logger.warning(
+                "Ошибка аннотации на %s (AnnotationError): %s; пропускаем",
+                v.video_id,
+                e,
             )
+            continue
+        except Exception as e:
+            logger.warning(
+                "Неожиданная ошибка аннотации на %s: %r; пропускаем",
+                v.video_id,
+                e,
+            )
+            continue
     return results
 
 
-__all__ = ["AnnotatedVideo", "annotate_one", "annotate_many"]
+__all__ = [
+    "AnnotatedVideo",
+    "AnnotationError",
+    "annotate_many",
+    "annotate_one",
+    "load_prompt_template",
+]

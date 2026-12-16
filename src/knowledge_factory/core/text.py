@@ -1,10 +1,11 @@
 """Постобработка ответов LLM: вырезание reasoning-блоков, парсинг JSON."""
+
 from __future__ import annotations
 
 import json
 import logging
 import re
-from typing import Any
+from typing import Any, cast
 
 logger = logging.getLogger(__name__)
 
@@ -17,6 +18,23 @@ _REASONING_PATTERNS: list[tuple[re.Pattern[str], str]] = [
 
 _JSON_OBJECT_RE = re.compile(r"\{[\s\S]*\}")
 _JSON_ARRAY_RE = re.compile(r"\[[\s\S]*\]")
+
+_AD_PATTERNS: list[re.Pattern[str]] = [
+    re.compile(r"спонсор\s+(этого\s+)?видео", re.IGNORECASE),
+    re.compile(r"спонсируем(ый|ая|ое|ые|ого|ой)", re.IGNORECASE),
+    re.compile(r"sponsored\s+by", re.IGNORECASE),
+    re.compile(r"this\s+video\s+is\s+sponsored", re.IGNORECASE),
+    re.compile(r"промокод", re.IGNORECASE),
+    re.compile(r"промо[\s-]?код", re.IGNORECASE),
+    re.compile(r"promo\s*code", re.IGNORECASE),
+    re.compile(r"ссылка\s+в\s+описании", re.IGNORECASE),
+    re.compile(r"link\s+in\s+description", re.IGNORECASE),
+    re.compile(r"при\s+поддержке", re.IGNORECASE),
+]
+
+
+def _is_ad_sentence(sent: str) -> bool:
+    return any(p.search(sent) for p in _AD_PATTERNS)
 
 
 def strip_reasoning(text: str) -> str:
@@ -52,13 +70,13 @@ def extract_json(text: str) -> dict[str, Any] | list[Any] | None:
     if fence_match:
         candidate = fence_match.group(1).strip()
         try:
-            return json.loads(candidate)
+            return cast("dict[str, Any] | list[Any] | None", json.loads(candidate))
         except Exception:
             pass
 
     # Пробуем распарсить целиком
     try:
-        return json.loads(stripped)
+        return cast("dict[str, Any] | list[Any] | None", json.loads(stripped))
     except Exception:
         pass
 
@@ -66,7 +84,7 @@ def extract_json(text: str) -> dict[str, Any] | list[Any] | None:
     m = _JSON_OBJECT_RE.search(stripped)
     if m:
         try:
-            return json.loads(m.group(0))
+            return cast("dict[str, Any] | list[Any] | None", json.loads(m.group(0)))
         except Exception:
             pass
 
@@ -74,7 +92,7 @@ def extract_json(text: str) -> dict[str, Any] | list[Any] | None:
     m = _JSON_ARRAY_RE.search(stripped)
     if m:
         try:
-            return json.loads(m.group(0))
+            return cast("dict[str, Any] | list[Any] | None", json.loads(m.group(0)))
         except Exception:
             pass
     return None
@@ -94,6 +112,82 @@ def extract_json_array(text: str) -> list[Any] | None:
     return None
 
 
+def clean_transcript(text: str) -> str:
+    """Безопасная очистка транскрипта без LLM.
+
+    - Убирает соседние дубликаты строк (YouTube auto-subs).
+    - Удаляет предложения с явными маркерами рекламы.
+    - НЕ убирает стоп-слова (LLM их игнорирует).
+    - НЕ удаляет окна вокруг маркеров.
+    """
+    if not text:
+        return text
+
+    lines = text.split("\n")
+    cleaned: list[str] = []
+    prev: str | None = None
+    for line in lines:
+        s = line.strip()
+        if s == prev:
+            continue
+        cleaned.append(s)
+        prev = s
+    text = "\n".join(cleaned)
+
+    sentences = re.split(r"(?<=[.!?])\s+", text)
+    kept: list[str] = []
+    for sent in sentences:
+        if _is_ad_sentence(sent):
+            continue
+        kept.append(sent)
+    text = " ".join(kept)
+
+    text = re.sub(r"\s+", " ", text).strip()
+    return text
+
+
+def smart_truncate(
+    text: str,
+    *,
+    min_chars: int = 4000,
+    max_chars: int = 15000,
+    head_pct: float = 0.5,
+    tail_pct: float = 0.25,
+) -> str:
+    """Умное усечение: head + tail, с ограничениями.
+
+    - Короткое видео (<= max_chars) — не трогаем.
+    - Среднее — 50% head + 25% tail от max_chars.
+    - Длинное — до max_chars.
+    - min_chars — минимальная длина для коротких видео.
+    """
+    n = len(text)
+    if n <= max_chars:
+        return text
+
+    effective_min = min(min_chars, max_chars)
+
+    total_pct = head_pct + tail_pct
+    if total_pct <= 0:
+        return text[:max_chars]
+    head = int(max_chars * head_pct / total_pct)
+    tail = max_chars - head
+
+    if head < effective_min // 2:
+        head = effective_min // 2
+        tail = max_chars - head
+    if tail < effective_min // 4:
+        tail = effective_min // 4
+        head = max_chars - tail
+
+    if head + tail > max_chars:
+        total = head + tail
+        head = int(head * max_chars / total)
+        tail = max_chars - head
+
+    return text[:head] + "\n\n[... middle omitted ...]\n\n" + (text[-tail:] if tail else "")
+
+
 def _normalize_tags(raw: Any) -> list[str]:
     if not isinstance(raw, list):
         return []
@@ -110,31 +204,34 @@ def _normalize_tags(raw: Any) -> list[str]:
     return tags
 
 
-def parse_annotation_response(raw: str, fallback_transcript_excerpt: str) -> dict[str, Any]:
-    """Парсит ответ LLM из промпта annotate_video.txt.
+def parse_annotation_response(raw: str) -> dict[str, Any] | None:
+    """Парсит ответ LLM. Возвращает None при ошибке.
 
-    Формат: {"tags": [...], "new_tags": [...], "annotation": "..."}.
-    Если не получилось — используем fallback из первых 200 символов транскрипта.
+    Ожидаемая схема:
+    {"tags": [...], "new_tags": [...], "annotation": "..."}
+    Обязательные поля: tags (непустой список), annotation (2-3 предложения).
     """
     cleaned = strip_reasoning(raw)
+    logger.debug("Сырой ответ LLM (2000 симв): %r", cleaned[:2000])
     parsed = extract_json_object(cleaned)
-    fallback_annotation = (fallback_transcript_excerpt or "").strip().replace("\n", " ")[:200]
-
+    logger.debug("extract_json_object вернул: %r (тип: %s)", parsed, type(parsed).__name__)
     if parsed is None:
-        logger.error("Не удалось распарсить JSON аннотации; используем fallback 200 симв.")
-        logger.debug("Сырой ответ LLM: %r", raw[:1000])
-        return {
-            "tags": [],
-            "new_tags": [],
-            "annotation": fallback_annotation,
-        }
+        logger.error("Не удалось распарсить JSON аннотации")
+        return None
+    if not isinstance(parsed, dict):
+        logger.error("parsed не dict: %r", type(parsed).__name__)
+        return None
 
     tags = _normalize_tags(parsed.get("tags"))
     new_tags = _normalize_tags(parsed.get("new_tags"))
     annotation = str(parsed.get("annotation") or "").strip()
+
+    if not tags:
+        logger.error("tags пустой")
+        return None
     if not annotation:
-        annotation = fallback_annotation
-        logger.warning("Аннотация пустая; используем fallback.")
+        logger.error("Аннотация пустая")
+        return None
 
     return {
         "tags": tags,
@@ -144,9 +241,11 @@ def parse_annotation_response(raw: str, fallback_transcript_excerpt: str) -> dic
 
 
 __all__ = [
-    "strip_reasoning",
+    "clean_transcript",
     "extract_json",
-    "extract_json_object",
     "extract_json_array",
+    "extract_json_object",
     "parse_annotation_response",
+    "smart_truncate",
+    "strip_reasoning",
 ]

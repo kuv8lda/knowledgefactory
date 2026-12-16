@@ -1,10 +1,10 @@
 """Единые пути и директории приложения."""
+
 from __future__ import annotations
 
 import os
 from functools import lru_cache
 from pathlib import Path
-
 
 DEFAULT_HOME_ENV = "KNOWLEDGE_FACTORY_HOME"
 

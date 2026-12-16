@@ -1,8 +1,8 @@
 """Инициализация логирования с ротацией по размеру файла."""
+
 from __future__ import annotations
 
 import logging
-import os
 from logging.handlers import RotatingFileHandler
 from pathlib import Path
 
@@ -22,7 +22,9 @@ _NOISY_LOGGERS = (
 )
 
 
-def setup_logging(level: str | None = None, logs_dir: Path | None = None, settings: AppSettings | None = None) -> logging.Logger:
+def setup_logging(
+    level: str | None = None, logs_dir: Path | None = None, settings: AppSettings | None = None
+) -> logging.Logger:
     settings = settings or get_settings()
     level = level or settings.log_level or settings.logging.level or "INFO"
     level_int = getattr(logging, str(level).upper(), logging.INFO)
@@ -36,7 +38,10 @@ def setup_logging(level: str | None = None, logs_dir: Path | None = None, settin
 
     root = logging.getLogger()
     # Дедуп: не добавлять handlers повторно
-    already = any(isinstance(h, RotatingFileHandler) and getattr(h, "_kf_marker", False) for h in root.handlers)
+    already = any(
+        isinstance(h, RotatingFileHandler) and getattr(h, "_kf_marker", False)
+        for h in root.handlers
+    )
     if not already:
         root.setLevel(level_int)
 

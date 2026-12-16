@@ -1,14 +1,14 @@
 """Настройки приложения (Pydantic Settings + YAML + env)."""
+
 from __future__ import annotations
 
-import os
 from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
 import yaml
-from pydantic import BaseModel, ConfigDict, Field
-from pydantic_settings import BaseSettings
+from pydantic import BaseModel, Field
+from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from . import paths as _paths
 
@@ -16,6 +16,7 @@ from . import paths as _paths
 class LlmSettings(BaseModel):
     base_url: str = "https://openrouter.ai/api/v1"
     chat_model: str = "google/gemini-2.0-flash-001"
+    fallback_models: list[str] = Field(default_factory=list)
     chat_timeout_s: int = 60
     max_retries: int = 5
     retry_backoff_s: float = 2.0
@@ -26,16 +27,37 @@ class ProcessingSettings(BaseModel):
     batch_size: int = 20
     max_workers: int = 2
     max_videos_per_channel: int = 5
-    max_channels_per_run: int = 20
+    max_channels_per_run: int | None = 20
     dry_run_videos: int = 10
+    yt_dlp_sleep_requests_s: float = 2.0
 
 
 class TranscriptionSettings(BaseModel):
+    fallback_to_whisper: bool = False
+    whisper_max_duration_min: int = Field(default=30, gt=0)
     fallback: str = "skip"
     languages: list[str] = ["en", "ru"]
 
 
+class AnnotationSettings(BaseModel):
+    head_pct: float = Field(default=0.5, ge=0, le=1)
+    tail_pct: float = Field(default=0.25, ge=0, le=1)
+    min_chars: int = Field(default=4000, ge=0)
+    max_chars: int = Field(default=15000, gt=0)
+
+
+class TelegramSettings(BaseModel):
+    bot_token: str = ""
+    channel_id: str = ""
+    admin_chat_id: str = ""
+
+
+class RssSettings(BaseModel):
+    enabled: bool = False
+
+
 class SourcesSettings(BaseModel):
+    rss_enabled: bool | None = None
     channels_file: str = "config/sources.yaml"
     manual_urls_file: str = "config/manual_urls.txt"
     topics_file: str = "config/topics.yaml"
@@ -93,7 +115,7 @@ class AppSettings(BaseSettings):
        парсить вложенные поля из TRANSCRIPTION/LLM env — баг pydantic-settings с пустой строкой).
     """
 
-    model_config = ConfigDict(
+    model_config = SettingsConfigDict(
         env_prefix="KF_",
         env_nested_delimiter=None,
         env_file=str(_paths.config_local_dir() / ".env"),
@@ -107,6 +129,11 @@ class AppSettings(BaseSettings):
 
     # Вложенные модели через прямой default(), не Field(default_factory=...),
     # чтобы pydantic-settings не пытался парсить env LLM=/TRANSCRIPTION= как JSON.
+    telegram_bot_token: str = Field(default="", validation_alias="TELEGRAM_BOT_TOKEN")
+    telegram_channel_id: str = Field(default="", validation_alias="TELEGRAM_CHANNEL_ID")
+    telegram: TelegramSettings = TelegramSettings()
+    annotation: AnnotationSettings = AnnotationSettings()
+    rss: RssSettings = RssSettings()
     llm: LlmSettings = LlmSettings()
     processing: ProcessingSettings = ProcessingSettings()
     transcription: TranscriptionSettings = TranscriptionSettings()
@@ -182,14 +209,14 @@ def get_settings() -> AppSettings:
 
 __all__ = [
     "AppSettings",
-    "LlmSettings",
-    "ProcessingSettings",
-    "TranscriptionSettings",
-    "SourcesSettings",
     "CookiesSettings",
+    "LlmSettings",
     "LoggingSettings",
     "PathsSettings",
+    "ProcessingSettings",
+    "SourcesSettings",
     "SourcesYaml",
     "Topic",
+    "TranscriptionSettings",
     "get_settings",
 ]

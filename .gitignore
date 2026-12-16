@@ -52,6 +52,12 @@ uv.lock.bak
 
 # backups
 backups/
+!config.local/
+config.local/*
+!config.local/.env.example
 
-# Generated structural index
+# rtt
 .rtt/
+
+# claude
+.claude/

@@ -1,4 +1,5 @@
 """Тесты core.storage: JSON/JSONL, транскрипты, состояние."""
+
 from __future__ import annotations
 
 from pathlib import Path
@@ -35,7 +36,7 @@ def test_mark_and_load_processed(tmp_path: Path, monkeypatch: Any) -> None:
     state_dir = tmp_path / "state"
     state_dir.mkdir()
     target = state_dir / "processed_urls.jsonl"
-    monkeypatch.setattr(storage._paths, "processed_urls_file", lambda: target)  # noqa: SLF001
+    monkeypatch.setattr(storage._paths, "processed_urls_file", lambda: target)
 
     url = "https://example.com/video1"
     sha = storage.url_sha256(url)
@@ -49,7 +50,7 @@ def test_add_no_subtitle_round_trip(tmp_path: Path, monkeypatch: Any) -> None:
     state_dir = tmp_path / "state"
     state_dir.mkdir()
     target = state_dir / "no_subtitles.jsonl"
-    monkeypatch.setattr(storage._paths, "no_subtitles_file", lambda: target)  # noqa: SLF001
+    monkeypatch.setattr(storage._paths, "no_subtitles_file", lambda: target)
 
     url = "https://example.com/no-subs"
     storage.add_no_subtitle(url, channel="Ch1", title="T1", reason="no_subtitles")
@@ -62,7 +63,7 @@ def test_remove_no_subtitle(tmp_path: Path, monkeypatch: Any) -> None:
     state_dir = tmp_path / "state"
     state_dir.mkdir()
     target = state_dir / "no_subtitles.jsonl"
-    monkeypatch.setattr(storage._paths, "no_subtitles_file", lambda: target)  # noqa: SLF001
+    monkeypatch.setattr(storage._paths, "no_subtitles_file", lambda: target)
 
     url1 = "https://example.com/a"
     url2 = "https://example.com/b"
@@ -79,7 +80,7 @@ def test_remove_no_subtitle(tmp_path: Path, monkeypatch: Any) -> None:
 def test_save_and_load_transcript_round_trip(tmp_path: Path, monkeypatch: Any) -> None:
     tr_dir = tmp_path / "transcripts"
     tr_dir.mkdir()
-    monkeypatch.setattr(storage._paths, "transcripts_dir", lambda: tr_dir)  # noqa: SLF001
+    monkeypatch.setattr(storage._paths, "transcripts_dir", lambda: tr_dir)
 
     video_id = "abc123"
     data = {

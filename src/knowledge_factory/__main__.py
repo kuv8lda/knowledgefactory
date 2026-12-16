@@ -1,11 +1,11 @@
 """CLI entry point: python -m knowledge_factory ... или kf ..."""
+
 from __future__ import annotations
 
 import argparse
 import json
 import sys
-from dataclasses import asdict
-from datetime import datetime, timezone
+from datetime import UTC
 from pathlib import Path
 from typing import Any
 
@@ -17,22 +17,25 @@ from .core.config import AppSettings
 logger: Any = None  # lazy-setup
 
 
-def _setup_logger_if_needed(settings: object | None = None) -> None:
+def _setup_logger_if_needed(settings: AppSettings | None = None) -> None:
     global logger
     from .core.config import get_settings
+
     settings = settings or get_settings()
     from .utils.logging import setup_logging
+
     setup_logging(settings=settings)
     import logging as _logging
+
     logger = _logging.getLogger("knowledge_factory")
 
 
-def _rich(*, force: bool = False):
+def _rich(*, force: bool = False) -> tuple[Any, Any, Any]:
     """Импортируем rich, если доступен."""
     try:
-        import rich  # type: ignore
-        from rich.console import Console  # type: ignore
-        from rich.table import Table  # type: ignore
+        import rich
+        from rich.console import Console
+        from rich.table import Table
 
         return rich, Console(), Table
     except Exception:
@@ -43,15 +46,25 @@ def _rich(*, force: bool = False):
 
 # ---- CLI commands ----
 
+
 def _cmd_status(args: argparse.Namespace) -> int:
     _setup_logger_if_needed()
     from .core.config import get_settings
+
     processed = _storage.load_processed()
     no_sub = _storage.load_no_subtitles()
     learned = _storage.load_learned_tags()
     digests_dir = _paths.digests_dir()
-    digest_files = sorted([p for p in digests_dir.glob("*.md") if p.name != "index.md"], reverse=True) if digests_dir.exists() else []
-    trans_count = sum(1 for _ in _paths.transcripts_dir().glob("*.json")) if _paths.transcripts_dir().exists() else 0
+    digest_files = (
+        sorted([p for p in digests_dir.glob("*.md") if p.name != "index.md"], reverse=True)
+        if digests_dir.exists()
+        else []
+    )
+    trans_count = (
+        sum(1 for _ in _paths.transcripts_dir().glob("*.json"))
+        if _paths.transcripts_dir().exists()
+        else 0
+    )
     src = get_settings().load_sources_yaml()
     manual_count = len(get_settings().load_manual_urls())
 
@@ -89,6 +102,7 @@ def _cmd_status(args: argparse.Namespace) -> int:
 
 def _cmd_config(args: argparse.Namespace) -> int:
     from .core.config import get_settings
+
     s = get_settings()
     model = s.model_dump(mode="json")
     # Маскируем секреты
@@ -96,6 +110,7 @@ def _cmd_config(args: argparse.Namespace) -> int:
         model["openrouter_api_key"] = "***" if s.openrouter_api_key else None
     try:
         import yaml
+
         print(yaml.safe_dump(model, allow_unicode=True, sort_keys=False))
     except Exception:
         print(json.dumps(model, ensure_ascii=False, indent=2))
@@ -105,7 +120,6 @@ def _cmd_config(args: argparse.Namespace) -> int:
 def _cmd_missing(args: argparse.Namespace) -> int:
     _setup_logger_if_needed()
     out = _storage.export_no_subtitles_txt()
-    n = sum(1 for _ in open(out) if out.exists() and out.read_text().strip())
     rows = _storage.load_no_subtitles()
     print(f"Экспортировано {len(rows)} URL без субтитров: {out}")
     return 0
@@ -114,7 +128,8 @@ def _cmd_missing(args: argparse.Namespace) -> int:
 def _cmd_import(args: argparse.Namespace) -> int:
     _setup_logger_if_needed()
     from .core.config import get_settings
-    _ = get_settings  # noqa: F841 — ensure paths ready via settings import if any
+
+    _ = get_settings
     path = Path(args.file).expanduser().resolve()
     if not path.exists():
         print(f"Ошибка: файл не найден {path}", file=sys.stderr)
@@ -169,7 +184,7 @@ def _cmd_import(args: argparse.Namespace) -> int:
         _storage.remove_no_subtitle(url)
         processed_before = set(_storage.load_processed())
         if _storage.url_sha256(url) not in processed_before:
-            # Отмечаем как обработанный (транскрипт есть — этап аннотации идёт отдельно при следующем kf run)
+            # Транскрипт есть; аннотация идёт отдельно при следующем kf run.
             pass
         imported += 1
     print(f"Импортировано транскриптов: {imported}, пропущено: {skipped}")
@@ -260,9 +275,11 @@ def _iter_videos_for_run(
                 if metadata is None:
                     raise RuntimeError("video metadata unavailable")
                 fetched = fetch_cued_transcript(candidate.url, settings)
-                transcript_status = "ready" if fetched.cues else "no_subs"
+                transcript_status = fetched.status
                 payload = {
                     "transcript_status": transcript_status,
+                    "error_class": fetched.error_class,
+                    "partial_success": fetched.partial_success,
                     "transcript_sha256": hashlib.sha256(fetched.raw.encode("utf-8")).hexdigest(),
                     "raw_subtitles": fetched.raw,
                     "subtitle_format": fetched.format,
@@ -279,19 +296,18 @@ def _iter_videos_for_run(
             except LostLeaseError:
                 raise
             except Exception as error:
-                queue.retry(claim, str(error))
+                queue.retry(claim, str(error), error_class=getattr(error, "error_class", "unknown"))
                 continue
             yield candidate, metadata, transcript_status
         return
 
-    from .core.config import AppSettings, get_settings as _gs
     from .ingest.youtube import (
-        VideoCandidate,
         dedupe_processed,
         fetch_transcript,
         get_video_metadata,
         iter_all_videos,
     )
+
     if not isinstance(settings, object):  # type guard only
         pass
 
@@ -316,61 +332,79 @@ def _iter_videos_for_run(
             continue
         transcript = ""
         try:
-            transcript = fetch_transcript(c.url, settings)
+            whisper_failed: list[bool] = []
+            whisper_skipped: list[bool] = []
+            transcript = fetch_transcript(
+                c.url,
+                settings,
+                whisper_failed=whisper_failed,
+                duration_s=meta.duration_s,
+                whisper_skipped=whisper_skipped,
+            )
+            if whisper_skipped:
+                yield c, meta, "__whisper_skipped_too_long__"
+                continue
+            if whisper_failed:
+                yield c, meta, None
+                continue
         except Exception as e:
             if logger is not None:
                 logger.warning("Ошибка транскрипции %s: %s", c.url, e)
         yield c, meta, transcript
 
 
-def _run_pipeline_full(settings: object, *, dry_run: bool, limit: int | None = None) -> int:
+def _run_pipeline_full(settings: AppSettings, *, dry_run: bool, limit: int | None = None) -> int:
     """kf run (dry_run=False) или kf test (dry_run=True, read-only stdout)."""
-    from .core.config import get_settings as _gs
-    from .ingest.youtube import VideoWithTranscript, extract_video_id, get_video_metadata as _get_meta, fetch_transcript as _fetch_tr
-    from .pipeline.tag import AnnotatedVideo, annotate_many
+    from .ingest.youtube import VideoWithTranscript
     from .pipeline.publish import (
         DigestEntry,
         annotated_to_digest_entry,
         merge_and_write_digest,
         rebuild_index,
     )
+    from .pipeline.tag import AnnotatedVideo, annotate_many
 
     if not dry_run:
         _setup_logger_if_needed(settings)
 
     # 1. YouTube (сначала проверяем существующие транскрипты в data/transcripts/*.json)
     pending: list[VideoWithTranscript] = []
+    seen_urls = _storage.load_processed()
     no_sub_count = 0
     digest_entries: list[DigestEntry] = []
     from .ingest.youtube import VideoCandidate  # noqa: F401
 
     for c, meta, transcript in _iter_videos_for_run(settings, limit=limit):
+        seen_urls.add(_storage.url_sha256(c.url))
         # Переиспользование существующего транскрипта (kf import или предыдущий прогон)
         existing = None
         try:
             existing = _storage.load_transcript(c.video_id)
-        except Exception as e:  # noqa: BLE001
+        except Exception as e:
             logger and logger.warning("load_transcript ошибка %s: %s", c.video_id, e)
         if existing and str(existing.get("transcript") or "").strip():
             ex_meta = meta
             if existing.get("title"):
                 # Предпочитаем метаданные из существующего файла (могут быть точнее после kf import)
                 import copy as _copy
+
                 ex_meta = _copy.copy(meta)
                 try:
                     ex_meta.title = str(existing.get("title") or meta.title)
                     ex_meta.channel_name = str(existing.get("channel_name") or meta.channel_name)
                     ex_meta.duration_s = (
-                        int(existing["duration_s"]) if existing.get("duration_s") is not None else meta.duration_s
+                        int(existing["duration_s"])
+                        if existing.get("duration_s") is not None
+                        else meta.duration_s
                     )
-                    from datetime import datetime as _dt, timezone as _tz
+                    from datetime import datetime as _dt
 
                     if existing.get("published_at"):
                         try:
                             s = str(existing["published_at"])
                             if s.endswith("Z"):
                                 s = s[:-1] + "+00:00"
-                            ex_meta.published_at = _dt.fromisoformat(s).astimezone(_tz.utc)
+                            ex_meta.published_at = _dt.fromisoformat(s).astimezone(UTC)
                         except Exception:
                             pass
                 except Exception:
@@ -380,9 +414,17 @@ def _run_pipeline_full(settings: object, *, dry_run: bool, limit: int | None = N
                 logger.info("Reuse существующий транскрипт: %s", c.video_id)
             elif dry_run:
                 print(f"[REUSE TRANSCRIPT] {c.url}  ({len(transcript)} симв)")
-        if not transcript or len(transcript) < 60:
+        if not transcript or transcript == "__whisper_skipped_too_long__" or len(transcript) < 60:
             no_sub_count += 1
-            reason = "no_subtitles" if not transcript else "transcript_unavailable"
+            reason = (
+                "whisper_skipped_too_long"
+                if transcript == "__whisper_skipped_too_long__"
+                else "whisper_failed"
+                if transcript is None
+                else "no_subtitles"
+                if not transcript
+                else "transcript_unavailable"
+            )
             if not dry_run:
                 _storage.add_no_subtitle(
                     url=c.url,
@@ -429,7 +471,14 @@ def _run_pipeline_full(settings: object, *, dry_run: bool, limit: int | None = N
     # 2. RSS (если есть)
     from .ingest.rss import iter_rss_items
 
-    for item in iter_rss_items(settings):
+    rss_enabled = settings.sources.rss_enabled
+    if rss_enabled is None:
+        rss_enabled = settings.rss.enabled
+    for item in iter_rss_items(settings) if rss_enabled else ():
+        item_sha = _storage.url_sha256(item.url)
+        if item_sha in seen_urls:
+            continue
+        seen_urls.add(item_sha)
         if limit is not None and len(pending) >= int(limit):
             break
         text = (item.text or item.title or "").strip()
@@ -449,6 +498,7 @@ def _run_pipeline_full(settings: object, *, dry_run: bool, limit: int | None = N
         )
 
     # 3. Tag + Annotate (1 LLM/video, или для dry_run — mock, если ключа нет)
+    topics = settings.load_topics()
     annotated: list[AnnotatedVideo] = []
     if pending:
         need_llm = True
@@ -456,6 +506,7 @@ def _run_pipeline_full(settings: object, *, dry_run: bool, limit: int | None = N
         if dry_run:
             try:
                 from .core.llm import LlmClient
+
                 settings.require_openrouter_key()
                 llm = LlmClient(settings)
             except Exception as e:
@@ -473,12 +524,18 @@ def _run_pipeline_full(settings: object, *, dry_run: bool, limit: int | None = N
                             duration_s=v.duration_s,
                             published_at=v.published_at,
                             annotation=f"(dry-run, без LLM) {excerpt}",
-                            tags=[],
+                            tags=["dry-run"],
                             new_tags=[],
                         )
                     )
+        else:
+            from .core.llm import LlmClient
+
+            settings.require_openrouter_key()
+            llm = LlmClient(settings)
         if need_llm and not annotated:
-            annotated = annotate_many(pending, settings=settings, llm=llm)
+            assert llm is not None
+            annotated = annotate_many(pending, topics=topics, llm=llm)
 
     # 4. Publish
     for ann in annotated:
@@ -489,49 +546,73 @@ def _run_pipeline_full(settings: object, *, dry_run: bool, limit: int | None = N
             published_at=ann.published_at,
             annotation=ann.annotation,
             tags=ann.tags,
+            title=ann.title,
         )
         digest_entries.append(de)
         if dry_run:
             tags_str = ", ".join(f"`{t}`" for t in ann.tags) if ann.tags else "(нет)"
+            duration = ann.duration_s // 60 if ann.duration_s else "?"
+            published = (
+                ann.published_at.date().isoformat()
+                if hasattr(ann.published_at, "date")
+                else (ann.published_at or "—")
+            )
             print(
                 f"[ANNOTATED] {ann.url}\n"
-                f"  {ann.channel_name or '—'} · {ann.duration_s//60 if ann.duration_s else '?'} мин · "
-                f"{ann.published_at.date().isoformat() if hasattr(ann.published_at, 'date') else (ann.published_at or '—')}\n"
+                f"  {ann.channel_name or '—'} · {duration} мин · {published}\n"
                 f"  {ann.annotation}\n"
                 f"  Теги: {tags_str}"
             )
-        if not dry_run:
-            sha = _storage.url_sha256(ann.url)
+    if not dry_run and digest_entries:
+        from .pipeline.publish import telegram_message
+        from .publish.telegram import send_to_telegram
+
+        merge_and_write_digest(digest_entries)
+        rebuild_index()
+        telegram_enabled = bool(
+            (settings.telegram_bot_token or settings.telegram.bot_token)
+            and (settings.telegram_channel_id or settings.telegram.channel_id)
+        )
+        failed = False
+        for ann in annotated:
+            if telegram_enabled and not send_to_telegram(telegram_message(ann), ann.url, settings):
+                failed = True
+                continue
             _storage.mark_processed(
                 ann.url,
-                sha,
+                _storage.url_sha256(ann.url),
                 meta={
-                    "stage": "tagged_and_published",
+                    "prompt_version": "v1",
                     "title": ann.title,
                     "tags": ann.tags,
                     "new_tags": ann.new_tags,
                     "video_id": ann.video_id,
                 },
             )
-
-    if not dry_run and digest_entries:
-        merge_and_write_digest(digest_entries)
-        rebuild_index()
+            _storage.remove_no_subtitle(ann.url)
+        if failed:
+            return 1
 
     # Итог
     total_pending = len(pending)
     if logger is not None:
         logger.info(
             "Итог прогона: candidates_with_transcript=%d, no_subtitles=%d, annotated=%d",
-            total_pending, no_sub_count, len(annotated),
+            total_pending,
+            no_sub_count,
+            len(annotated),
         )
     else:
-        print(f"Итог dry-run: транскриптов {total_pending}, без субтитров {no_sub_count}, аннотаций {len(annotated)}")
+        print(
+            f"Итог dry-run: транскриптов {total_pending}, "
+            f"без субтитров {no_sub_count}, аннотаций {len(annotated)}"
+        )
     return 0
 
 
 def _cmd_run(args: argparse.Namespace) -> int:
     from .core.config import get_settings
+
     settings = get_settings()
     _setup_logger_if_needed(settings)
     limit = getattr(args, "limit", None)
@@ -549,17 +630,32 @@ def _cmd_run(args: argparse.Namespace) -> int:
 
 def _cmd_test(args: argparse.Namespace) -> int:
     from .core.config import get_settings
+
     settings = get_settings()
     # Не пишем логи в файл? Оставим logger stdout WARNING+.
-    limit = settings.processing.dry_run_videos or 10
+    limit = args.limit if args.limit is not None else settings.processing.dry_run_videos or 10
     # Не инициализируем setup_logging с RotatingFile — чтобы было read-only.
     import logging as _l
+
     _l.basicConfig(level=_l.INFO, format="%(asctime)s %(levelname)s %(message)s")
     globals()["logger"] = _l.getLogger("knowledge_factory")
     return _run_pipeline_full(settings, dry_run=True, limit=limit)
 
 
+def _cmd_mark_sent(args: argparse.Namespace) -> int:
+    from .core.config import get_settings
+
+    settings = get_settings()
+    chat = settings.telegram_channel_id or settings.telegram.channel_id
+    if not _storage.is_telegram_sent(args.url):
+        _storage.mark_telegram_sent(args.url, None, str(chat))
+    _storage.clear_telegram_ambiguous(args.url)
+    print(f"Отмечено как отправленное: {args.url}")
+    return 0
+
+
 # ---- Parser ----
+
 
 def _build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(
@@ -569,12 +665,18 @@ def _build_parser() -> argparse.ArgumentParser:
     p.add_argument("--version", action="version", version=f"kf {__version__}")
     sub = p.add_subparsers(dest="command", required=True)
 
+    sp = sub.add_parser("mark-sent", help="Подтвердить отправку после ручной проверки")
+    sp.add_argument("url")
+    sp.set_defaults(func=_cmd_mark_sent)
+
     sp = sub.add_parser("run", help="Основной пайплайн: ingest → tag → publish")
     sp.add_argument(
         "--limit", type=int, default=None, help="Ограничить количество обрабатываемых видео"
     )
     sp.add_argument(
-        "--scan-window", type=int, default=None,
+        "--scan-window",
+        type=int,
+        default=None,
         help="Fetch-only channel scan window; omitted means a full inventory",
     )
     sp.add_argument(
@@ -585,6 +687,7 @@ def _build_parser() -> argparse.ArgumentParser:
     sp.set_defaults(func=_cmd_run)
 
     sp = sub.add_parser("test", help="Dry-run: обработать N видео в stdout, БЕЗ записи data/")
+    sp.add_argument("--limit", type=int, default=None)
     sp.set_defaults(func=_cmd_test)
 
     sp = sub.add_parser("status", help="Показать статистику проекта")
@@ -596,7 +699,9 @@ def _build_parser() -> argparse.ArgumentParser:
     sp = sub.add_parser("missing", help="Экспорт списка видео без субтитров")
     sp.set_defaults(func=_cmd_missing)
 
-    sp = sub.add_parser("import", help="Импортировать JSONL с ручными транскриптами {url, transcript}")
+    sp = sub.add_parser(
+        "import", help="Импортировать JSONL с ручными транскриптами {url, transcript}"
+    )
     sp.add_argument("file", help="Путь к JSONL-файлу")
     sp.set_defaults(func=_cmd_import)
 
@@ -617,8 +722,9 @@ def main(argv: list[str] | None = None) -> int:
     except KeyboardInterrupt:
         print("\nПрервано пользователем", file=sys.stderr)
         return 130
-    except Exception as e:  # noqa: BLE001
+    except Exception as e:
         import traceback
+
         traceback.print_exc()
         print(f"FATAL: {e}", file=sys.stderr)
         return 1

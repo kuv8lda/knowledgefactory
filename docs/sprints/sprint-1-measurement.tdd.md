@@ -1,10 +1,12 @@
 # Sprint 1: 500-video measurement — TDD evidence
 
-Date: 2026-12-13. **Status: measurements complete; isolated GREEN acceptance passed.**
-The agreed 500-ID first pass and four synthetic sizes are complete. The embedding
-pilot used the only 20 ready videos rather than refetching to reach 50. Missing
-HTTP failure details and real-data sample size remain explicit evidence limits,
-not reasons to start additional Sprint 1 slices.
+Date: 2026-12-13; fetch-blocker validation: 2026-12-14.
+**Status: technical fetch blocker closed after owner-bounded 150-video validation;
+Sprint 2 remains gated on the owner's corpus-scope decision.**
+The original 500-ID first pass and four synthetic sizes are complete. Its fetch
+availability/throughput interpretation is superseded by the classified validation
+below: 125 ready, 8 ready_with_warning, 4 no_subs, 13 errors. The embedding pilot
+remains the original 20 videos; no further paid calls were made.
 Related evidence: [Sprint 0 manifest](sprint-0-manifest.tdd.md) and
 [SQLite/fetch closure](sprint-0-sqlite.tdd.md).
 
@@ -22,8 +24,9 @@ requests completed at **$0.00101250 total**. The owner requested a 50-video pilo
 any larger embedding run; only 20 ready transcripts exist in this sample, so
 that pilot is capped at those 20 rather than starting a new fetch. The $1 budget
 is **embeddings only**. Whisper is disabled, no-subs videos are skipped, and any
-Whisper work belongs to Sprint 2 with a separate budget. A GREEN commit is now
-authorized after the final measurement report and checks; no push or PR is authorized.
+Whisper work requires a separate scope and budget. The original Sprint 1 GREEN
+commit was authorized and completed; this blocker closure does not authorize a
+new commit, push, PR, deployment, or further paid work.
 
 ## Measurement contract
 
@@ -31,13 +34,16 @@ authorized after the final measurement report and checks; no push or PR is autho
   selection uses deterministic bottom-k SHA-256, deduplicated by video ID,
   independent of manifest row order. The sample is verified against the
   manifest/report hash before the final CLI permits network fetching.
-- Fetch is sequential, with `--sleep-subtitles 3`, explicit selected Russian/
-  English subtitle patterns, timed VTT/SRT only, and no Whisper or legacy flat
-  transcript reuse. The production-shaped SQLite queue stores raw subtitles,
-  revision hash and cues through the existing atomic fetch checkpoint.
-- `ready`, `no_subs`, and `error` remain separate. `no_subs` means a successful
-  download produced no usable timed cues in the selected languages; it does
-  not prove that no subtitles exist in any language. Exceptions are errors.
+- The original fetch setup was sequential, with `--sleep-subtitles 3`, selected
+  Russian/English subtitle patterns, timed VTT/SRT only, and no Whisper or legacy
+  flat transcript reuse. The 2026-12-14 validation uses the one-track/pacing
+  configuration documented below. The production-shaped SQLite queue stores raw
+  subtitles, revision hash and cues through the existing atomic fetch checkpoint.
+- `ready`, `ready_with_warning`, `no_subs`, and `error` remain separate.
+  `ready_with_warning` has usable cues and a normalized diagnostic class;
+  `no_subs` means successful selected-language requests without usable cues,
+  not proof that no subtitles exist in any language. Download/parse failures
+  without cues are errors, never inferred to be `no_subtitles` from exit code alone.
 - A lock rejects a second measurement worker. Durable `started` intent blocks
   automatic resume after an interrupted external call, rather than refetching
   to reconstruct missing metrics. Output directories are private; no source
@@ -176,7 +182,11 @@ arguments. Checking them did not add files to Git. The isolated commit does not
 include their unrelated working-tree formatting/runtime edits; only the explicit
 measurement blocks are included. Existing staged/unstaged edits remain separate.
 
-## Real 500-video fetch — complete, pre-hardening
+## Real 500-video fetch — historical, pre-hardening
+
+**Not the current availability or throughput baseline.** The return-code-before-file
+bug discarded usable partial results. Retain the original measurements for audit,
+not for corpus planning; the 150-video validation below supersedes their interpretation.
 
 Private, ignored evidence root: `data/measurements/sprint1-2OSw0Z9s/`.
 The manifest/report remain under `data/manifests/sprint0-A99hlN/results/`.
@@ -215,7 +225,7 @@ has no Whisper path, and the active child was checked as subtitle-only.
 | Sum of timed fetch attempts | 10,727.563 s |
 | Mean per attempted video | 21.455 s |
 | p50 / p95 fetch attempt | 16.626 s / 38.754 s |
-| 50k first-pass attempts at observed mean | 1,072,756 s / 12.416 days |
+| 50k first-pass time projection | Withdrawn: partial-result loss and obsolete pacing invalidate planning use |
 | Stored cues from 20 ready videos | 4,370 |
 | Cue table + primary-key index allocation | 1,187,840 bytes |
 | Mean allocated cue bytes per ready video | 59,392 bytes |
@@ -241,31 +251,144 @@ cgroup-based 20% candidate is **MemoryMax=136,362,394 bytes**, with
 **MemoryHigh=122,726,154 bytes**. This is a fetch-only candidate, not the final
 limit for all worker steps or evidence about the Telegram bot.
 
-### Downloader version boundary
+### Downloader version boundary — superseded by the validation below
 
-**fetch validated pre-hardening; hardened pending**.
+The original live process preceded downloader/CLI provenance hardening and did
+not execute the final isolated downloader. The earlier request for a separate
+10–20-video hardening check is now superseded by the owner-bounded 150-video
+validation below; no additional validation slice is pending or authorized here.
 
-This live process began before the final downloader and CLI provenance hardening.
-Its container was mounted without `config.local`, secret environment injection,
-or cookie/cache data, but it did not execute the final isolated downloader.
-Reverifying the sample does not retroactively replace the code used for calls.
-The owner explicitly accepted this as nonblocking for Sprint 1: after closure,
-a **separate validation on 10–20 videos with the final configuration** is required.
-That validation is not started here and must not be confused with another 500 run.
+### Hardened classified validation — owner-bounded 150 of the verified 500 sample
 
-Final-code fetch invocation for that later bounded validation:
+Private evidence root: `data/measurements/fetch-rerun-20261214-TdOnqUVk/`.
+The verified sample is unchanged (`sample_sha256`:
+`f9f165d114ddc2e3f04bd9d522441e3e9e277fa6a5ab34627675f70c3e9a1df5`). The owner
+stopped the run after the first 150 committed sample-prefix results to avoid an
+unnecessary 500-video rerun. The remaining 350 are **unattempted by decision**,
+not errors and not evidence of completion.
 
-```sh
-python -m knowledge_factory.measurement fetch --live \
-  --manifest /input/manifest.jsonl --report /input/report.json \
-  --sample /input/sample.json --output /output/fetch --sleep-subtitles 3
+| Outcome | Videos | Share |
+|---|---:|---:|
+| `ready` | 125 | 83.33% |
+| `ready_with_warning` | 8 | 5.33% |
+| `no_subs` | 4 | 2.67% |
+| `error` | 13 | 8.67% |
+| **Usable (`ready` + warning)** | **133** | **88.67%** |
+| Unattempted by owner decision | 350 | — |
+
+The eight warning successes had usable cues and `timeout` diagnostics despite
+final yt-dlp exit code 0; these are not eight hard 300-second timeout failures.
+They are not counted as errors. The 13 cue-less errors split into `http_429` (10) and
+`auth_failed` (3). The four successful no-cue outcomes are `no_subtitles`; they
+remain separate from download failures. No error class is inferred solely from a
+nonzero exit code. The original 20-ID evidence remains: 20/20 observed explicit
+429 diagnostics and 19/20 had valid VTT cues, establishing the discarded-partial
+result bug before this bounded rerun. A retained 21st diagnostic completed before
+the stop (exit 0, three subtitle files) and is excluded from that 20-ID slice.
+One later control video after ~10 h 49 min of quiet returned exit 0, one VTT and
+2,838 parsed cues without HTTP errors. Tool versions, runtime, track selection and
+cooldown changed together; this does not establish an IP flag or a causal cure.
+
+SQLite and measurement integrity checks were `ok`; all 150 results match the
+verified sample prefix; there are 350 pending queue rows, zero leases, zero
+ambiguous `started` rows, and no OOM kill. The container exited with code 143
+because the owner-directed observer sent `TERM` immediately after the 150th
+post-checkpoint progress event. The run used yt-dlp 2026.12.12, yt-dlp EJS 0.9.0,
+Deno 2.9.9, `python -I -m yt_dlp`, `--ignore-config`, `--no-cache-dir`, no
+cookies/proxy/Whisper, one subtitle track at a time, 15 seconds between tracks,
+30 seconds between videos, and at least 60 seconds after an `http_429` result.
+There were 174 external track requests for 150 videos; 11 requests contained
+internal retry diagnostics. This is evidence of the configured run, not a
+provider guarantee. Private audit files: `bounded-fetch-summary.json`,
+`run-provenance.json`, `intentional-stop.json`, `container-state.json`, plus
+per-request intent/stdout/stderr/results under `diagnostics/`. The normal 500-run
+CLI summary was not produced because the owner stopped the worker at 150; the
+separate network-disabled auditor verified both databases and saved the bounded
+summary without resuming or sending a 151st video request.
+
+### Fix acceptance for this validation
+
+The isolated TDD partial-result regression was RED (**3 failed, 2 passed**) before
+the file-before-exit fix, then GREEN (**36 passed** in the first targeted set).
+Classifier/one-track regressions were RED (**12 failed**), then GREEN. Review
+found an explicit-error/zero-exit case; its two tests were RED, then GREEN after
+classifying stderr regardless of exit code. The final focused set passed **52
+ tests**. Independent re-review found no further blocker in those final corrections.
+
+Before the live run, `kf-fetch-validation:local` passed network-disabled isolated
+acceptance under `--memory=2g --cpus=1 --memory-swap=6g`:
+
+```text
+All checks passed!
+5 files already formatted
+Success: no issues found in 2 source files
+143 passed in 35.76s
+measurement.py coverage: 95%
+Successfully built knowledge_factory-0.1.0.tar.gz and knowledge_factory-0.1.0-py3-none-any.whl
 ```
 
-The present CLI deliberately verifies the fixed 500-ID sample. A later 10–20-video
-validation needs an explicit bounded selection while retaining that provenance;
-the command above is not yet an implementation of that smaller validation.
+Ruff/format scope was `measurement.py`, `core/sqlite_store.py`,
+`test_fetch_errors.py`, `test_measurement.py`, and `test_queue_ingest.py`; mypy scope
+was the first two modules. The full unit suite here is the isolated validation
+snapshot's suite, not acceptance of the unrelated dirty working tree or a claim
+that all legacy modules pass whole-repository lint. No new commit was made.
 
-## Embeddings — completed pilot on the 20 available videos
+### Classified time and conditional projections
+
+The 150-result wall time was **11,043.321 s (3 h 4 min)**, including 6,262.956 s
+of fetch work and 4,770 s of configured inter-video pauses. Mean fetch time was
+**41.753 s**; mean wall time was **73.622 s/video**. p50/p95 fetch times were
+31.796/83.463 s. The difference between wall time and measured fetch plus
+configured pauses was only 10.366 s, so this is not explained by a stuck ID.
+
+These are **conditional fetch-only projections**, assuming the measured 150-video
+mix, pauses, sequential 24/7 operation, and no new provider throttling. They are
+not an SLA, complete-corpus guarantee, or extraction/delta schedule:
+
+| Projection | Conditional result |
+|---|---:|
+| 50k attempts at measured wall rate | **42.61 days** |
+| Usable yield | **88.67%** |
+| Expected usable outputs from 50k attempts | **44,333** |
+| 50k usable outputs at constant measured yield | **48.05 days** |
+| 5k first-pass attempts | **4.26 days** |
+| 60-day fetch-only attempt capacity | **~70,414 attempts** |
+
+50k usable outputs requires about 56,391 attempts at this yield; **48.05 days is
+an equivalent-volume calculation, not time to recover every video in a fixed
+50k inventory**. No-subs or auth failures may never become usable. The measured
+first-pass estimate alone does not prove 50k attempts cannot fit within 60 days;
+it also cannot establish end-to-end completion within that deadline.
+
+The 150 sample shows a materially different result from the pre-hardening 4%
+ready rate, but it is still a small, time- and availability-sensitive sample.
+Do not treat 44,333 as a guaranteed corpus count or 48.05 days as a delivery
+promise. Extraction, delta, retries, failures, publishing, pauses due to future
+429s, and operational downtime are outside this fetch-only arithmetic.
+
+### Corpus-volume decision gate before Sprint 2
+
+The blocker closure does not select a corpus policy for the owner. The recommended
+policy is **A+B**:
+
+- **A — bounded ongoing intake:** make `--scan-window` the default for regular
+  channel scans, so each run considers a bounded new window rather than repeatedly
+  scanning the entire channel history. It limits collection, not already queued work.
+- **B — prioritized archive:** choose a ranked subcorpus (initial proposal: 5,000
+  videos) and process it before expanding. The ranking criteria must be written
+  down (topic/channel priority, recency, or both); this is a planning proposal,
+  not a claim that the current CLI ranks the archive automatically.
+- **C — partial best effort:** process the full inventory sequentially and accept
+  that actual coverage and usable count will vary with provider limits and future
+  errors; report coverage rather than promising full 50k completion.
+
+A+B is recommended because it bounds new intake while preserving a deliberate,
+measurable archive target. The owner should explicitly choose A+B or C before
+Sprint 2 starts. Neither a numeric scan-window default nor a 5k archive cap is
+approved or implemented by this recommendation. No Sprint 2 extraction/delta work
+is started by this report.
+
+## Embeddings — historical pilot on the original 20 available videos
 
 Public catalog observed on 2026-12-13:
 `https://openrouter.ai/api/v1/embeddings/models`.

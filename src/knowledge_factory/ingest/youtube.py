@@ -1,4 +1,5 @@
 """Сбор метаданных и транскриптов с YouTube."""
+
 from __future__ import annotations
 
 import html
@@ -10,15 +11,16 @@ import re
 import shutil
 import subprocess
 import tempfile
-from collections.abc import Callable
+import time
+from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any, Iterable, Iterator
+from typing import Any
 
 from ..core import paths as _paths
-from ..core.config import AppSettings, SourcesYaml, get_settings
 from ..core import storage as _storage
+from ..core.config import AppSettings, SourcesYaml, get_settings
 
 logger = logging.getLogger(__name__)
 
@@ -78,7 +80,12 @@ def _yt_dlp_exe() -> str:
 
 
 def _yt_dlp_base_args(settings: AppSettings) -> list[str]:
-    args = [_yt_dlp_exe(), "--no-warnings"]
+    args = [_yt_dlp_exe(), "--no-warnings", "--js-runtimes", "deno"]
+    # Пауза между запросами к YouTube — без неё VPS-адрес быстро ловит
+    # "rate-limited for up to an hour" уже на паре сотен последовательных запросов
+    # (сканирование каналов + метаданные видео), даже без параллелизма.
+    sleep_s = getattr(settings.processing, "yt_dlp_sleep_requests_s", 2.0)
+    args.extend(["--sleep-requests", str(sleep_s)])
     cookies = settings.cookies.file
     cookies_path = Path(cookies) if not Path(cookies).is_absolute() else Path(cookies)
     if not cookies_path.is_absolute():
@@ -97,7 +104,7 @@ def _run_yt_dlp(args: list[str], settings: AppSettings, timeout: int = 120) -> t
     except subprocess.TimeoutExpired:
         logger.error("yt-dlp timeout %ss для: %s", timeout, " ".join(args)[:200])
         return 124, "", "timeout"
-    except Exception as e:  # noqa: BLE001
+    except Exception as e:
         logger.error("yt-dlp subprocess error: %s", e)
         return 1, "", str(e)
 
@@ -113,7 +120,17 @@ def _yt_dlp_base_args_with_cookies_attempts(settings: AppSettings) -> list[list[
     if not cfg_path.is_absolute():
         cfg_path = _paths.project_root() / cfg_path
     if legacy_cookies.exists() and str(legacy_cookies.resolve()) != str(cfg_path.resolve()):
-        alt = [_yt_dlp_exe(), "--no-warnings", "--cookies", str(legacy_cookies)]
+        sleep_s = getattr(settings.processing, "yt_dlp_sleep_requests_s", 2.0)
+        alt = [
+            _yt_dlp_exe(),
+            "--no-warnings",
+            "--js-runtimes",
+            "deno",
+            "--sleep-requests",
+            str(sleep_s),
+            "--cookies",
+            str(legacy_cookies),
+        ]
         attempts.append(alt)
     #  Дедуп по строковому представлению
     seen: set[str] = set()
@@ -127,7 +144,9 @@ def _yt_dlp_base_args_with_cookies_attempts(settings: AppSettings) -> list[list[
     return uniq
 
 
-def run_yt_dlp_retries(args: list[str], settings: AppSettings, timeout: int = 120) -> tuple[int, str, str]:
+def run_yt_dlp_retries(
+    args: list[str], settings: AppSettings, timeout: int = 120
+) -> tuple[int, str, str]:
     last_rc, last_out, last_err = 1, "", ""
     for base in _yt_dlp_base_args_with_cookies_attempts(settings):
         cmd = base + args
@@ -139,7 +158,7 @@ def run_yt_dlp_retries(args: list[str], settings: AppSettings, timeout: int = 12
             last_rc, last_out, last_err = p.returncode, p.stdout, p.stderr
         except subprocess.TimeoutExpired:
             last_rc, last_out, last_err = 124, "", "timeout"
-        except Exception as e:  # noqa: BLE001
+        except Exception as e:
             last_rc, last_out, last_err = 1, "", str(e)
     return last_rc, last_out, last_err
 
@@ -148,10 +167,10 @@ def _coerce_published_at(raw: Any) -> datetime | None:
     if raw is None:
         return None
     if isinstance(raw, datetime):
-        return raw.astimezone(timezone.utc) if raw.tzinfo else raw.replace(tzinfo=timezone.utc)
+        return raw.astimezone(UTC) if raw.tzinfo else raw.replace(tzinfo=UTC)
     if isinstance(raw, (int, float)):
         try:
-            return datetime.fromtimestamp(float(raw), tz=timezone.utc)
+            return datetime.fromtimestamp(float(raw), tz=UTC)
         except Exception:
             return None
     if isinstance(raw, str):
@@ -159,17 +178,18 @@ def _coerce_published_at(raw: Any) -> datetime | None:
         for fmt in ("%Y%m%d", "%Y-%m-%d", "%Y-%m-%dT%H:%M:%SZ", "%Y-%m-%d %H:%M:%S"):
             try:
                 d = datetime.strptime(s, fmt)
-                return d.replace(tzinfo=timezone.utc)
+                return d.replace(tzinfo=UTC)
             except Exception:
                 continue
         try:
-            return datetime.fromisoformat(s.replace("Z", "+00:00")).astimezone(timezone.utc)
+            return datetime.fromisoformat(s.replace("Z", "+00:00")).astimezone(UTC)
         except Exception:
             pass
     return None
 
 
 # --- Метаданные ---
+
 
 def get_video_metadata(url: str, settings: AppSettings | None = None) -> VideoMetadata | None:
     settings = settings or get_settings()
@@ -199,7 +219,9 @@ def get_video_metadata(url: str, settings: AppSettings | None = None) -> VideoMe
     except Exception:
         duration_s = None
     # yt-dlp возвращает upload_date как "YYYYMMDD" или epoch timestamp
-    published_raw = meta.get("release_timestamp") or meta.get("timestamp") or meta.get("upload_date")
+    published_raw = (
+        meta.get("release_timestamp") or meta.get("timestamp") or meta.get("upload_date")
+    )
     published_at = _coerce_published_at(published_raw)
     thumbnail = str(meta.get("thumbnail") or "")
     return VideoMetadata(
@@ -226,6 +248,42 @@ class CuedTranscript:
     raw: str
     format: str
     cues: tuple[TranscriptCue, ...]
+    error_class: str | None = None
+
+    @property
+    def partial_success(self) -> bool:
+        return bool(self.cues and self.error_class)
+
+    @property
+    def status(self) -> str:
+        if self.cues:
+            return "ready_with_warning" if self.error_class else "ready"
+        return "no_subs"
+
+
+class SubtitleFetchError(RuntimeError, ValueError):
+    """A normalized fetch failure, without source URLs or raw remote diagnostics."""
+
+    def __init__(self, error_class: str) -> None:
+        self.error_class = error_class
+        super().__init__(f"subtitle download/parse failed: {error_class}")
+
+
+def classify_subtitle_error(returncode: int, stderr: str) -> str:
+    """Classify explicit diagnostics; a nonzero exit alone never proves no subtitles."""
+    message = stderr.lower()
+    if returncode == 124 or "timed out" in message or message.strip() == "timeout":
+        return "timeout"
+    for code in (429, 403):
+        if re.search(rf"http(?: error)?\s+{code}\b", message):
+            return f"http_{code}"
+    if any(text in message for text in ("sign in", "sign-in", "login required", "http error 401")):
+        return "auth_failed"
+    if returncode == 0 and any(
+        text in message for text in ("no subtitles", "no automatic captions", "no matching subtitles")
+    ):
+        return "no_subtitles"
+    return "unknown"
 
 
 def _parse_subtitle_cues(raw: str) -> tuple[TranscriptCue, ...]:
@@ -272,77 +330,91 @@ def fetch_cued_transcript(
     *,
     sleep_subtitles: float | None = None,
     download: Callable[..., tuple[int, str, str]] | None = None,
+    one_track_at_a_time: bool = False,
 ) -> CuedTranscript:
-    """Fetch timed subtitles only; never use legacy files or local Whisper."""
+    """Fetch timed subtitles only; valid local cues take precedence over exit status."""
     if sleep_subtitles is not None and (not math.isfinite(sleep_subtitles) or sleep_subtitles < 0):
         raise ValueError("sleep_subtitles must be finite and nonnegative")
     pause_args = ["--sleep-subtitles", str(sleep_subtitles)] if sleep_subtitles is not None else []
+    languages = list(settings.transcription.languages) or ["en", "ru"]
+    if one_track_at_a_time:
+        tracks = []
+        for language in languages:
+            base = language.removesuffix(".*")
+            if not re.fullmatch(r"[A-Za-z0-9-]+", base):
+                raise ValueError("one-track mode requires literal language codes")
+            tracks.extend([base + "-orig", base] if not base.endswith("-orig") else [base])
+        tracks = list(dict.fromkeys(tracks))
+    else:
+        tracks = [",".join(languages)]
     video_id = extract_video_id(url)
-    with tempfile.TemporaryDirectory(prefix="kf_cues_") as tmp:
-        output = str(Path(tmp) / f"{video_id}.%(ext)s")
-        rc, _, _ = (download or run_yt_dlp_retries)(
-            [
-                *pause_args,
-                "--write-subs",
-                "--write-auto-subs",
-                "--sub-langs",
-                ",".join(settings.transcription.languages) or "en,ru",
-                "--sub-format",
-                "vtt/srt",
-                "--skip-download",
-                "-o",
-                output,
-                "--no-playlist",
-                url,
-            ],
-            settings,
-            timeout=300,
-        )
-        if rc:
-            raise RuntimeError("subtitle download failed")
-        for path in sorted(Path(tmp).glob(f"{video_id}.*")):
-            if path.suffix.lower() not in (".vtt", ".srt"):
-                continue
-            raw = path.read_text(encoding="utf-8")
-            cues = _parse_subtitle_cues(raw)
-            if cues:
-                return CuedTranscript(raw, path.suffix[1:], cues)
-    return CuedTranscript("", "vtt", ())
+    parse_failed = False
+    for index, track in enumerate(tracks):
+        if index and sleep_subtitles:
+            time.sleep(sleep_subtitles)
+        # Never mix files from separate track requests, or reuse legacy transcripts.
+        with tempfile.TemporaryDirectory(prefix="kf_cues_") as tmp:
+            output = str(Path(tmp) / f"{video_id}.%(ext)s")
+            rc, _, stderr = (download or run_yt_dlp_retries)(
+                [
+                    *pause_args,
+                    "--write-subs",
+                    "--write-auto-subs",
+                    "--sub-langs",
+                    track,
+                    "--sub-format",
+                    "vtt/srt",
+                    "--skip-download",
+                    "-o",
+                    output,
+                    "--no-playlist",
+                    url,
+                ],
+                settings,
+                timeout=300,
+            )
+            classified = classify_subtitle_error(rc, stderr)
+            error_class = classified if rc or classified not in ("unknown", "no_subtitles") else None
+            for path in sorted(Path(tmp).glob(f"{video_id}.*")):
+                if path.suffix.lower() not in (".vtt", ".srt"):
+                    continue
+                try:
+                    raw = path.read_text(encoding="utf-8")
+                    cues = _parse_subtitle_cues(raw)
+                    if not cues:
+                        parse_failed = True
+                except (UnicodeError, ValueError):
+                    parse_failed = True
+                    continue
+                if cues:
+                    warning = error_class or ("parse_error" if parse_failed else None)
+                    return CuedTranscript(raw, path.suffix[1:], cues, warning)
+            # A failed request never authorizes a fallback track or a no-subs result.
+            if rc or error_class:
+                raise SubtitleFetchError(error_class or "unknown")
+    if parse_failed:
+        raise SubtitleFetchError("parse_error")
+    return CuedTranscript("", "vtt", (), "no_subtitles")
 
 
 # --- Транскрипты ---
 
-def _fetch_transcript_youtube_api(video_id: str, languages: list[str]) -> str:
-    try:
-        from youtube_transcript_api import YouTubeTranscriptApi  # type: ignore
-        from youtube_transcript_api.formatters import TextFormatter  # type: ignore
-    except Exception as e:
-        logger.debug("youtube-transcript-api не доступен: %s", e)
-        return ""
-    try:
-        api = YouTubeTranscriptApi()
-        segments = api.fetch(video_id, languages=languages)
-        formatter = TextFormatter()
-        text = formatter.format_transcript(segments)
-        return text.strip()
-    except Exception as e:
-        logger.info("youtube-transcript-api не дал результат для %s: %s", video_id, e)
-        return ""
-
 
 def _parse_vtt_text(path: Path) -> str:
+    """Парсим субтитры: JSON3 → VTT → SRT/TTML.
+
+    Парсинг без внешних зависимостей: json3 через стандартный json,
+    VTT/SRT/TTML — построчным сканированием и удалением тегов.
+    """
     if not path.exists():
         return ""
-    try:
-        from youtube_transcript_api.formatters import TextFormatter  # type: ignore
-    except Exception:
-        TextFormatter = None  # type: ignore
-    text_lines: list[str] = []
+    suffix = path.suffix.lower()
     try:
         raw = path.read_text(encoding="utf-8", errors="ignore")
     except Exception:
         return ""
-    if raw.lower().endswith(".json3") or raw.strip().startswith("{"):
+    text_lines: list[str] = []
+    if suffix == ".json3" or raw.strip().startswith("{"):
         try:
             data = json.loads(raw)
             events = data.get("events") or []
@@ -353,10 +425,11 @@ def _parse_vtt_text(path: Path) -> str:
                     t = t.replace("\n", " ").strip()
                     if t:
                         text_lines.append(t)
-            return " ".join(text_lines).strip()
+            joined = " ".join(text_lines).strip()
+            if joined:
+                return joined
         except Exception:
-            pass
-    # VTT или plain
+            text_lines.clear()
     in_cue = False
     for line in raw.splitlines():
         s = line.rstrip()
@@ -364,6 +437,8 @@ def _parse_vtt_text(path: Path) -> str:
             in_cue = False
             continue
         if s.startswith("WEBVTT"):
+            continue
+        if s.lstrip().isdigit() and suffix == ".srt":
             continue
         if "-->" in s:
             in_cue = True
@@ -375,7 +450,13 @@ def _parse_vtt_text(path: Path) -> str:
     return " ".join(text_lines).strip()
 
 
-def _fetch_transcript_ytdlp(video_id: str, url: str, languages: list[str], settings: AppSettings) -> str:
+def _fetch_transcript_ytdlp(
+    video_id: str, url: str, languages: list[str], settings: AppSettings
+) -> str:
+    """Скачиваем субтитры (авто + ручные) через yt-dlp и парсим.
+
+    Предпочитаем JSON3 (он парсится надёжнее, без HTML-костылей), потом VTT, SRT, TTML.
+    """
     with tempfile.TemporaryDirectory(prefix="kf_yt_") as tmp:
         tmp_path = Path(tmp)
         out_tmpl = str(tmp_path / f"{video_id}.%(ext)s")
@@ -384,10 +465,13 @@ def _fetch_transcript_ytdlp(video_id: str, url: str, languages: list[str], setti
             [
                 "--write-subs",
                 "--write-auto-subs",
-                "--sub-langs", sub_langs,
-                "--sub-format", "vtt/best",
+                "--sub-langs",
+                sub_langs,
+                "--sub-format",
+                "json3/vtt",
                 "--skip-download",
-                "-o", out_tmpl,
+                "-o",
+                out_tmpl,
                 "--no-playlist",
                 url,
             ],
@@ -398,13 +482,16 @@ def _fetch_transcript_ytdlp(video_id: str, url: str, languages: list[str], setti
             logger.debug("yt-dlp subs не скачаны для %s: %s", video_id, err[:200])
             return ""
         candidates = sorted(tmp_path.glob(f"{video_id}*"))
-        # Ищем файлы субтитров: предпочитаем .vtt / .json3
-        sub_files = [p for p in candidates if p.suffix.lower() in (".vtt", ".json3", ".srt", ".ttml")]
-        # Предпочитаем оригинальные (не .ru.en.)
-        sub_files.sort(key=lambda p: (p.suffix.lower() != ".vtt", len(p.suffixes)))
+        sub_files = [
+            p for p in candidates if p.suffix.lower() in (".json3", ".vtt", ".srt", ".ttml")
+        ]
+        # Предпочитаем JSON3 (надёжнее), потом VTT, причём оригинальные без лишних суффиксов.
+        _order = {".json3": 0, ".vtt": 1, ".srt": 2, ".ttml": 3}
+        sub_files.sort(key=lambda p: (_order.get(p.suffix.lower(), 9), len(p.suffixes)))
         for p in sub_files:
             text = _parse_vtt_text(p)
             if text and len(text) > 100:
+                logger.info("Используем субтитры %s для %s (%d симв)", p.name, video_id, len(text))
                 return text
         return ""
 
@@ -412,8 +499,15 @@ def _fetch_transcript_ytdlp(video_id: str, url: str, languages: list[str], setti
 def fetch_transcript(
     url: str,
     settings: AppSettings | None = None,
+    *,
+    whisper_failed: list[bool] | None = None,
+    duration_s: int | None = None,
+    whisper_skipped: list[bool] | None = None,
 ) -> str:
-    """Получаем транскрипт: youtube-transcript-api → yt-dlp субтитры.
+    """Получаем транскрипт: только yt-dlp (JSON3/VTT/SRT).
+
+    youtube-transcript-api удалён: с VPS IP YouTube его блокирует, да и он не умеет
+    передавать cookies.txt для обхода ограничений. yt-dlp с cookies — работает везде.
 
     Если ничего нет — возвращаем пустую строку. Pipeline решает, что делать дальше.
     """
@@ -421,23 +515,55 @@ def fetch_transcript(
     video_id = extract_video_id(url)
     languages = list(settings.transcription.languages) or ["en", "ru"]
 
-    text = _fetch_transcript_youtube_api(video_id, languages)
+    text = _fetch_transcript_ytdlp(video_id, url, languages, settings)
     if text and len(text) >= 100:
-        logger.info("Транскрипт youtube-transcript-api: %s (%d симв)", video_id, len(text))
-        return text
+        logger.info("Транскрипт yt-dlp: %s (%d симв)", video_id, len(text))
+        return text.strip()
 
-    text2 = _fetch_transcript_ytdlp(video_id, url, languages, settings)
-    if text2 and len(text2) >= 100:
-        logger.info("Транскрипт yt-dlp subs: %s (%d симв)", video_id, len(text2))
-        return text2
+    if not text.strip() and settings.transcription.fallback_to_whisper:
+        if (
+            duration_s is not None
+            and duration_s > settings.transcription.whisper_max_duration_min * 60
+        ):
+            logger.warning("Whisper skipped for %s: duration %s seconds", url, duration_s)
+            if whisper_skipped is not None:
+                whisper_skipped.append(True)
+            return ""
+        try:
+            from faster_whisper import WhisperModel
+
+            with tempfile.TemporaryDirectory(prefix="kf_audio_") as tmp:
+                output = str(Path(tmp) / "audio.%(ext)s")
+                rc, _, err = run_yt_dlp_retries(
+                    ["-x", "--audio-format", "mp3", "-o", output, "--no-playlist", url],
+                    settings,
+                    timeout=1800,
+                )
+                audio = Path(tmp) / "audio.mp3"
+                if rc or not audio.is_file():
+                    raise RuntimeError(f"Audio download failed: {err[:200]}")
+                model = WhisperModel("tiny", device="cpu", compute_type="int8")
+                segments, _ = model.transcribe(str(audio))
+                text = " ".join(segment.text.strip() for segment in segments).strip()
+                if not text:
+                    raise RuntimeError("Whisper returned an empty transcript")
+                return text
+        except Exception as exc:
+            logger.warning("Whisper failed for %s: %s", url, exc)
+            if whisper_failed is not None:
+                whisper_failed.append(True)
+            return ""
 
     logger.info("Субтитры отсутствуют для %s", url)
-    return (text or text2 or "").strip()
+    return text.strip()
 
 
 # --- Сбор списка видео ---
 
-def fetch_channel_videos(channel_url_or_id: str, max_videos: int, settings: AppSettings | None = None) -> list[str]:
+
+def fetch_channel_videos(
+    channel_url_or_id: str, max_videos: int, settings: AppSettings | None = None
+) -> list[str]:
     settings = settings or get_settings()
     target = channel_url_or_id.strip()
     if not target.startswith("http"):
@@ -450,8 +576,10 @@ def fetch_channel_videos(channel_url_or_id: str, max_videos: int, settings: AppS
     rc, out, err = run_yt_dlp_retries(
         [
             "--flat-playlist",
-            "--print", "%(url)s",
-            "--playlist-end", str(max_videos),
+            "--print",
+            "%(url)s",
+            "--playlist-end",
+            str(max_videos),
             target,
         ],
         settings,
@@ -485,7 +613,7 @@ def iter_channel_videos(settings: AppSettings | None = None) -> Iterator[VideoCa
     for ch in channels:
         try:
             urls = fetch_channel_videos(ch, max_per_channel, settings)
-        except Exception as e:  # noqa: BLE001
+        except Exception as e:
             logger.error("Ошибка сбора канала %s: %s", ch, e)
             urls = []
         for u in urls:
@@ -526,6 +654,7 @@ def dedupe_processed(candidates: Iterable[VideoCandidate]) -> list[VideoCandidat
         if sha in processed_shas:
             continue
         out.append(c)
+        processed_shas.add(sha)
     logger.info("Кандидатов после dedupe: %d (processed в базе %d)", len(out), len(processed_shas))
     return out
 
@@ -534,12 +663,12 @@ __all__ = [
     "VideoCandidate",
     "VideoMetadata",
     "VideoWithTranscript",
+    "dedupe_processed",
     "extract_video_id",
-    "get_video_metadata",
-    "fetch_transcript",
     "fetch_channel_videos",
+    "fetch_transcript",
+    "get_video_metadata",
+    "iter_all_videos",
     "iter_channel_videos",
     "iter_manual_videos",
-    "iter_all_videos",
-    "dedupe_processed",
 ]

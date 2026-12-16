@@ -2,6 +2,7 @@
 
 Ручной запуск через `kf filter`. Не вызывается автоматически из `kf run`.
 """
+
 from __future__ import annotations
 
 import argparse
@@ -18,47 +19,194 @@ from ..core.text import extract_json_array
 logger = logging.getLogger(__name__)
 
 ACTIONABLE_RU: list[str] = [
-    "как ", "как:", "как.", "метод", "алгоритм", "система", "инструкция",
-    "пошагово", "пошагов", "шаги", "шаг за шагом", "руководство",
-    "практика", "упражнение", "тренировка", "техника", "прием",
-    "с нуля", "с нул", "за 30", "за 21", "за 7", "за 14",
-    "что делать", "как начать", "как перестать", "как стать",
-    "начни", "начинаем", "начните", "построй", "построить",
-    "измени", "изменить", "прекрати", "прекратить",
-    "почему ", "почему:", "почему.", "научно", "наука", "психология",
-    "мозг", "психика", "когнитив", "бихевиор", "механизм", "принцип",
-    "модель", "теория", "концепция", "подход", "стратегия", "стратегич",
-    "философия", "мышление", "размышлен",
-    "история ", "история:", "кейс", "опыт", "результат", "результаты",
-    "преображение", "трансформация", "путь", "дорожная карта",
-    "саморазвитие", "самостоятельно", "эффективность", "продуктивность",
-    "здоровье", "здоровый", "фитнес", "дисциплина", "привычка", "привычки",
-    "мотивация", "мотивац", "успех", "успешн", "личностный рост",
-    "цель", "цели", "фокус", "внимание", "память", "обучение",
-    "образование", "учиться", "учеба", "знания", "книги", "книга", "чтение",
-    "общение", "социал", "коммуникац", "отношения", "отношен", "любовь",
-    "дружба", "свидан", "знакомств", "созависим", "границы",
+    "как ",
+    "как:",
+    "как.",
+    "метод",
+    "алгоритм",
+    "система",
+    "инструкция",
+    "пошагово",
+    "пошагов",
+    "шаги",
+    "шаг за шагом",
+    "руководство",
+    "практика",
+    "упражнение",
+    "тренировка",
+    "техника",
+    "прием",
+    "с нуля",
+    "с нул",
+    "за 30",
+    "за 21",
+    "за 7",
+    "за 14",
+    "что делать",
+    "как начать",
+    "как перестать",
+    "как стать",
+    "начни",
+    "начинаем",
+    "начните",
+    "построй",
+    "построить",
+    "измени",
+    "изменить",
+    "прекрати",
+    "прекратить",
+    "почему ",
+    "почему:",
+    "почему.",
+    "научно",
+    "наука",
+    "психология",
+    "мозг",
+    "психика",
+    "когнитив",
+    "бихевиор",
+    "механизм",
+    "принцип",
+    "модель",
+    "теория",
+    "концепция",
+    "подход",
+    "стратегия",
+    "стратегич",
+    "философия",
+    "мышление",
+    "размышлен",
+    "история ",
+    "история:",
+    "кейс",
+    "опыт",
+    "результат",
+    "результаты",
+    "преображение",
+    "трансформация",
+    "путь",
+    "дорожная карта",
+    "саморазвитие",
+    "самостоятельно",
+    "эффективность",
+    "продуктивность",
+    "здоровье",
+    "здоровый",
+    "фитнес",
+    "дисциплина",
+    "привычка",
+    "привычки",
+    "мотивация",
+    "мотивац",
+    "успех",
+    "успешн",
+    "личностный рост",
+    "цель",
+    "цели",
+    "фокус",
+    "внимание",
+    "память",
+    "обучение",
+    "образование",
+    "учиться",
+    "учеба",
+    "знания",
+    "книги",
+    "книга",
+    "чтение",
+    "общение",
+    "социал",
+    "коммуникац",
+    "отношения",
+    "отношен",
+    "любовь",
+    "дружба",
+    "свидан",
+    "знакомств",
+    "созависим",
+    "границы",
 ]
 
 ACTIONABLE_EN: list[str] = [
-    "how to", "how:", "method", "algorithm", "system", "framework",
-    "step by step", "steps to", "guide", "tutorial", "technique",
-    "practice", "exercise", "training", "strategy", "plan",
-    "in 30 days", "in 21 days", "from scratch", "start today",
-    "what to do", "how to start", "how to stop", "how to become",
-    "build", "create", "change", "stop", "start",
-    "why we", "why you", "psychology", "science of", "brain",
-    "cognitive", "behavioral", "mechanism", "bias",
-    "model", "theory", "concept", "approach", "model of",
-    "philosophy", "mindset", "thinking",
-    "case study", "experiment", "experience", "journey", "results",
-    "transformation", "roadmap", "how i ",
-    "self-improvement", "self improvement", "personal development",
-    "productivity", "health", "fitness", "discipline", "habits",
-    "motivation", "success", "goal", "focus", "memory",
-    "learning", "education", "books", "reading",
-    "communication", "relationship", "love", "dating", "friendship",
-    "social skills", "boundaries", "attachment",
+    "how to",
+    "how:",
+    "method",
+    "algorithm",
+    "system",
+    "framework",
+    "step by step",
+    "steps to",
+    "guide",
+    "tutorial",
+    "technique",
+    "practice",
+    "exercise",
+    "training",
+    "strategy",
+    "plan",
+    "in 30 days",
+    "in 21 days",
+    "from scratch",
+    "start today",
+    "what to do",
+    "how to start",
+    "how to stop",
+    "how to become",
+    "build",
+    "create",
+    "change",
+    "stop",
+    "start",
+    "why we",
+    "why you",
+    "psychology",
+    "science of",
+    "brain",
+    "cognitive",
+    "behavioral",
+    "mechanism",
+    "bias",
+    "model",
+    "theory",
+    "concept",
+    "approach",
+    "model of",
+    "philosophy",
+    "mindset",
+    "thinking",
+    "case study",
+    "experiment",
+    "experience",
+    "journey",
+    "results",
+    "transformation",
+    "roadmap",
+    "how i ",
+    "self-improvement",
+    "self improvement",
+    "personal development",
+    "productivity",
+    "health",
+    "fitness",
+    "discipline",
+    "habits",
+    "motivation",
+    "success",
+    "goal",
+    "focus",
+    "memory",
+    "learning",
+    "education",
+    "books",
+    "reading",
+    "communication",
+    "relationship",
+    "love",
+    "dating",
+    "friendship",
+    "social skills",
+    "boundaries",
+    "attachment",
 ]
 
 
@@ -109,7 +257,7 @@ def build_channel_prompt(batch: list[str], channel_lookup: dict[str, tuple[str, 
     for i, url in enumerate(batch):
         name, titles = channel_lookup.get(url, ("Unknown", []))
         title_str = "\n".join([f"  - {t}" for t in titles[:5]])
-        lines.append(f"{i+1}. {name}\n{title_str}")
+        lines.append(f"{i + 1}. {name}\n{title_str}")
     content = "\n\n".join(lines)
     return f"""You are a strict content curator. Evaluate whether each YouTube channel can help someone improve their life within 30 days. Reject entertainment, clickbait, and low-effort content.
 
@@ -126,7 +274,7 @@ def build_video_prompt(batch: list[str], batch_meta: dict[str, str]) -> str:
     lines: list[str] = []
     for i, url in enumerate(batch):
         title = batch_meta.get(url, "")
-        lines.append(f"{i+1}. {title}\n   {url}")
+        lines.append(f"{i + 1}. {title}\n   {url}")
     content = "\n\n".join(lines)
     return f"""You are a strict content curator. Evaluate whether each video can help someone improve their life within 30 days. Reject entertainment, clickbait, and low-effort content.
 
@@ -205,7 +353,10 @@ def _write_results(progress: dict[str, Any]) -> None:
         encoding="utf-8",
     )
     (out / "rejected_channels.txt").write_text(
-        "\n".join(sorted(progress.get("rejected_channels", []) + progress.get("review_channels", []))) + "\n",
+        "\n".join(
+            sorted(progress.get("rejected_channels", []) + progress.get("review_channels", []))
+        )
+        + "\n",
         encoding="utf-8",
     )
     (out / "accepted_videos.txt").write_text(
@@ -213,16 +364,15 @@ def _write_results(progress: dict[str, Any]) -> None:
         encoding="utf-8",
     )
     (out / "rejected_videos.txt").write_text(
-        "\n".join(sorted(progress.get("rejected_videos", []) + progress.get("review_videos", []))) + "\n",
+        "\n".join(sorted(progress.get("rejected_videos", []) + progress.get("review_videos", [])))
+        + "\n",
         encoding="utf-8",
     )
 
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="kf filter", description="Stage2 LLM-фильтр источников")
-    parser.add_argument(
-        "--channels-only", action="store_true", help="Фильтровать только каналы"
-    )
+    parser.add_argument("--channels-only", action="store_true", help="Фильтровать только каналы")
     parser.add_argument(
         "--videos-only", action="store_true", help="Фильтровать только отдельные видео"
     )
@@ -251,16 +401,18 @@ def main(argv: list[str] | None = None) -> int:
     rejected_videos: set[str] = set(progress.get("rejected_videos", []))
 
     def _save_all() -> None:
-        save_progress({
-            "processed_channels": list(processed_channels),
-            "accepted_channels": list(accepted_channels),
-            "review_channels": list(review_channels),
-            "rejected_channels": list(rejected_channels),
-            "processed_videos": list(processed_videos),
-            "accepted_videos": list(accepted_videos),
-            "review_videos": list(review_videos),
-            "rejected_videos": list(rejected_videos),
-        })
+        save_progress(
+            {
+                "processed_channels": list(processed_channels),
+                "accepted_channels": list(accepted_channels),
+                "review_channels": list(review_channels),
+                "rejected_channels": list(rejected_channels),
+                "processed_videos": list(processed_videos),
+                "accepted_videos": list(accepted_videos),
+                "review_videos": list(review_videos),
+                "rejected_videos": list(rejected_videos),
+            }
+        )
         _write_results(progress)
 
     if not args.videos_only:
@@ -271,7 +423,7 @@ def main(argv: list[str] | None = None) -> int:
             if not batch:
                 continue
             print(
-                f"Каналы {i+1}-{min(i+args.batch_size, len(channels))} из {len(channels)}...",
+                f"Каналы {i + 1}-{min(i + args.batch_size, len(channels))} из {len(channels)}...",
                 flush=True,
             )
             prompt = build_channel_prompt(batch, channel_lookup)
@@ -314,7 +466,7 @@ def main(argv: list[str] | None = None) -> int:
             if not batch:
                 continue
             print(
-                f"Видео {i+1}-{min(i+args.batch_size, len(video_urls))} из {len(video_urls)}...",
+                f"Видео {i + 1}-{min(i + args.batch_size, len(video_urls))} из {len(video_urls)}...",
                 flush=True,
             )
             prompt = build_video_prompt(batch, batch_meta)

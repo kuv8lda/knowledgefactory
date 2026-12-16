@@ -1,17 +1,17 @@
 topics:
-  - name: биология
-    description: "Здоровье, тренировки, тело, питание, сон"
-  - name: когнитивные_механизмы
-    description: "Работа мозга, мышление, обучение, память"
-  - name: дисциплина_рутина
-    description: "Привычки, график, продуктивность, тайм-менеджмент"
-  - name: финансы
-    description: "Деньги, инвестиции, работа, бизнес, экономия"
-  - name: физическое_окружение
-    description: "Пространство, комната, вещи, город"
-  - name: философия_мировоззрение
-    description: "Взгляд на мир, философия, смысл, ценности"
-  - name: отношения
-    description: "Знакомства, конфликты, брак, дружба, семья"
-  - name: социальное
-    description: "Поведение в обществе, публичные выступления, нетворкинг"
+  - name: biology
+    description: "Health, training, body, nutrition, sleep"
+  - name: cognitive_mechanisms
+    description: "How the brain works, thinking, learning, memory"
+  - name: discipline_routine
+    description: "Habits, schedules, productivity, time management"
+  - name: finance
+    description: "Money, investing, work, business, saving"
+  - name: physical_environment
+    description: "Space, room, belongings, city"
+  - name: philosophy_worldview
+    description: "Worldview, philosophy, meaning, values"
+  - name: relationships
+    description: "Dating, conflicts, marriage, friendship, family"
+  - name: social
+    description: "Social behavior, public speaking, networking"

@@ -2,14 +2,14 @@
 
 Использует OpenAI-совместимый SDK, base_url = settings.llm.base_url.
 """
+
 from __future__ import annotations
 
 import logging
 import time
 from typing import Any
 
-from openai import APIError, APITimeoutError, InternalServerError, RateLimitError
-from openai import OpenAI
+from openai import APIError, APITimeoutError, InternalServerError, OpenAI, RateLimitError
 
 from .config import AppSettings, get_settings
 from .text import strip_reasoning
@@ -59,6 +59,7 @@ class LlmClient:
         max_tokens: int = 1200,
         system: str | None = None,
         timeout_s: int | None = None,
+        response_format: dict[str, Any] | None = None,
     ) -> str:
         """Один chat-запрос. Автоматический retry с exponential backoff.
 
@@ -73,75 +74,95 @@ class LlmClient:
         backoff = float(self.settings.llm.retry_backoff_s)
         last_exc: Exception | None = None
 
-        for attempt in range(max_retries + 1):
-            self._throttle()
-            try:
-                resp = self.client.chat.completions.create(
-                    model=self.settings.llm.chat_model,
-                    messages=messages,
-                    temperature=temperature,
-                    max_tokens=max_tokens,
-                    timeout=timeout_s or self.settings.llm.chat_timeout_s,
-                )
-                choice = resp.choices[0] if resp.choices else None
-                if choice is None:
-                    raise APIError(message="Empty choices from LLM", body=None)
-                content = ""
-                msg = choice.message
-                if msg.content:
-                    content = msg.content
-                elif hasattr(msg, "reasoning") and msg.reasoning:
-                    content = msg.reasoning
-                content = strip_reasoning(content or "")
-                if not content:
-                    raise APIError(message="Empty response from LLM", body=None)
-                return content
-            except RateLimitError as e:
-                retry_after: float | None = None
+        models = [self.settings.llm.chat_model, *self.settings.llm.fallback_models]
+        for model_index, model in enumerate(models):
+            if model_index:
+                logger.warning("Переключение на резервную модель %s", model)
+            for attempt in range(max_retries + 1):
+                self._throttle()
                 try:
-                    headers = getattr(e, "response", None) and e.response.headers
-                    if headers is not None:
-                        raw = headers.get("Retry-After") or headers.get("retry-after")
-                        if raw is not None:
-                            retry_after = float(raw)
-                except Exception:
-                    retry_after = None
-                wait = retry_after or (backoff * (2**attempt))
-                logger.warning(
-                    "Rate limit (попытка %s/%s). Ждём %.1fs: %s",
-                    attempt + 1, max_retries + 1, wait, e,
-                )
-                time.sleep(wait)
-                last_exc = e
-            except (APITimeoutError, InternalServerError, APIError) as e:
-                wait = backoff * (2**attempt)
-                if attempt == max_retries:
-                    logger.error(
-                        "LLM ошибка (попытка %s/%s): %s", attempt + 1, max_retries + 1, e
+                    kwargs: dict[str, Any] = {
+                        "model": model,
+                        "messages": messages,
+                        "temperature": temperature,
+                        "max_tokens": max_tokens,
+                        "timeout": timeout_s or self.settings.llm.chat_timeout_s,
+                    }
+                    if response_format:
+                        kwargs["response_format"] = response_format
+                    resp = self.client.chat.completions.create(**kwargs)
+                    choice = resp.choices[0] if resp.choices else None
+                    if choice is None:
+                        raise RuntimeError("Empty choices from LLM")
+                    content = ""
+                    msg = choice.message
+                    if msg.content:
+                        content = msg.content
+                    elif hasattr(msg, "reasoning") and msg.reasoning:
+                        content = msg.reasoning
+                    content = strip_reasoning(content or "")
+                    logger.debug("LLM ответ (2000 симв): %r", content[:2000])
+                    if not content:
+                        raise RuntimeError("Empty response from LLM")
+                    return content
+                except RateLimitError as e:
+                    retry_after: float | None = None
+                    try:
+                        headers = getattr(e, "response", None) and e.response.headers
+                        if headers is not None:
+                            raw = headers.get("Retry-After") or headers.get("retry-after")
+                            if raw is not None:
+                                retry_after = float(raw)
+                    except Exception:
+                        retry_after = None
+                    wait = retry_after or (backoff * (2**attempt))
+                    logger.warning(
+                        "Rate limit (попытка %s/%s). Ждём %.1fs: %s",
+                        attempt + 1,
+                        max_retries + 1,
+                        wait,
+                        e,
                     )
+                    if attempt < max_retries:
+                        time.sleep(wait)
                     last_exc = e
-                    break
-                logger.warning(
-                    "LLM ошибка (попытка %s/%s). Ждём %.1fs: %s",
-                    attempt + 1, max_retries + 1, wait, e,
-                )
-                time.sleep(wait)
-                last_exc = e
-            except Exception as e:  # noqa: BLE001 — любые неожиданные ошибки тоже retry
-                wait = backoff * (2**attempt)
-                if attempt == max_retries:
-                    logger.error(
-                        "Неожиданная ошибка LLM (попытка %s/%s): %s",
-                        attempt + 1, max_retries + 1, e,
+                except (APITimeoutError, InternalServerError, APIError) as e:
+                    wait = backoff * (2**attempt)
+                    if attempt == max_retries:
+                        logger.error(
+                            "LLM ошибка (попытка %s/%s): %s", attempt + 1, max_retries + 1, e
+                        )
+                        last_exc = e
+                        break
+                    logger.warning(
+                        "LLM ошибка (попытка %s/%s). Ждём %.1fs: %s",
+                        attempt + 1,
+                        max_retries + 1,
+                        wait,
+                        e,
                     )
+                    time.sleep(wait)
                     last_exc = e
-                    break
-                logger.warning(
-                    "Неожиданная ошибка LLM (попытка %s/%s). Ждём %.1fs: %s",
-                    attempt + 1, max_retries + 1, wait, e,
-                )
-                time.sleep(wait)
-                last_exc = e
+                except Exception as e:
+                    wait = backoff * (2**attempt)
+                    if attempt == max_retries:
+                        logger.error(
+                            "Неожиданная ошибка LLM (попытка %s/%s): %s",
+                            attempt + 1,
+                            max_retries + 1,
+                            e,
+                        )
+                        last_exc = e
+                        break
+                    logger.warning(
+                        "Неожиданная ошибка LLM (попытка %s/%s). Ждём %.1fs: %s",
+                        attempt + 1,
+                        max_retries + 1,
+                        wait,
+                        e,
+                    )
+                    time.sleep(wait)
+                    last_exc = e
 
         raise RuntimeError(f"LLM не дал ответа после {max_retries + 1} попыток.") from last_exc
 

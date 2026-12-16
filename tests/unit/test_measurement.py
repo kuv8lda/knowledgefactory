@@ -86,7 +86,7 @@ def test_fetch_classification_resume_and_real_storage(tmp_path):
     assert result["storage_live"]["total_bytes"] > 0
     assert result["storage_closed"]["db_bytes"] > 0
     assert result["cues"] == 300
-    assert result["projected_50k_seconds"] == 50000
+    assert result["projected_50k_seconds"] is None
 
 
 def test_resume_rejects_different_sample(tmp_path):
@@ -173,6 +173,28 @@ def test_isolated_download_never_inherits_settings_secrets(monkeypatch):
     assert "HTTPS_PROXY" not in kwargs["env"]
 
 
+@pytest.mark.parametrize("timed_out", [False, True])
+def test_isolated_download_saves_private_diagnostics(tmp_path, monkeypatch, timed_out):
+    from types import SimpleNamespace
+
+    m = api()
+
+    def run(*args, **kwargs):
+        assert kwargs["cwd"] == "/tmp"
+        if timed_out:
+            raise m.subprocess.TimeoutExpired(args[0], 300, stderr=b"partial stderr")
+        return SimpleNamespace(returncode=1, stdout="private stdout", stderr="HTTP Error 429")
+
+    monkeypatch.setattr(m.subprocess, "run", run)
+    result = m.isolated_download([], None, 300, diagnostic_directory=tmp_path)
+    assert result[0] == (124 if timed_out else 1)
+    attempt = next(tmp_path.glob("request-*"))
+    assert (attempt / "stderr.log").read_text() == result[2]
+    assert json.loads((attempt / "result.json").read_text())["returncode"] == result[0]
+    assert attempt.stat().st_mode & 0o777 == 0o700
+    assert (attempt / "stderr.log").stat().st_mode & 0o777 == 0o600
+
+
 def test_interrupted_measurement_is_not_refetched(tmp_path):
     m = api()
     calls = []
@@ -252,7 +274,8 @@ def test_cli_sample_fetch_and_resources_are_private(tmp_path, monkeypatch, capsy
     )
 
     def fetch(url, settings, **kwargs):
-        assert kwargs["download"] is m.isolated_download
+        assert kwargs["download"].func is m.isolated_download
+        assert kwargs["one_track_at_a_time"] is True
         assert settings.transcription.fallback == "skip"
         return youtube.CuedTranscript("", "vtt", ())
 
@@ -272,6 +295,8 @@ def test_cli_sample_fetch_and_resources_are_private(tmp_path, monkeypatch, capsy
                 str(sample),
                 "--output",
                 str(output),
+                "--inter-video-seconds",
+                "0",
             ]
         )
         == 0

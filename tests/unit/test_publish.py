@@ -1,4 +1,5 @@
 """Тесты pipeline.publish: build_digest, merge, rebuild_index."""
+
 from __future__ import annotations
 
 import re
@@ -12,7 +13,9 @@ from knowledge_factory.pipeline.publish import (
 )
 
 
-def _make_entry(url: str, iso: str, tags: list[str] | None = None, annotation: str = "ann") -> DigestEntry:
+def _make_entry(
+    url: str, iso: str, tags: list[str] | None = None, annotation: str = "ann"
+) -> DigestEntry:
     return DigestEntry(
         url=url,
         channel_name="Ch",
@@ -136,8 +139,7 @@ def test_rebuild_index_counts(tmp_path: Path) -> None:
         encoding="utf-8",
     )
     (digests_dir / "2026-09-19.md").write_text(
-        "# Дайджест знаний · 2026-09-19\n\n"
-        "- `https://b/1`\n  meta\n  ann\n",
+        "# Дайджест знаний · 2026-09-19\n\n- `https://b/1`\n  meta\n  ann\n",
         encoding="utf-8",
     )
 

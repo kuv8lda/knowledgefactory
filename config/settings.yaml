@@ -1,6 +1,7 @@
 llm:
   base_url: "https://openrouter.ai/api/v1"
-  chat_model: "google/gemini-2.0-flash-001"
+  chat_model: "google/gemini-2.5-flash-lite"
+  fallback_models: []
   chat_timeout_s: 60
   max_retries: 5
   retry_backoff_s: 2.0
@@ -9,11 +10,13 @@ llm:
 processing:
   batch_size: 20
   max_workers: 2
-  max_videos_per_channel: 5
-  max_channels_per_run: 20
+  max_videos_per_channel: 1
+  max_channels_per_run: null
   dry_run_videos: 10
 
 transcription:
+  fallback_to_whisper: false
+  whisper_max_duration_min: 30
   fallback: "skip"
   languages: ["en", "ru"]
 
@@ -37,3 +40,17 @@ paths:
   transcripts_dir: "data/transcripts"
   digests_dir: "data/digests"
   state_dir: "data/state"
+
+annotation:
+  head_pct: 0.5
+  tail_pct: 0.25
+  min_chars: 4000
+  max_chars: 15000
+
+telegram:
+  bot_token: ""
+  channel_id: ""
+  admin_chat_id: ""
+
+rss:
+  enabled: false

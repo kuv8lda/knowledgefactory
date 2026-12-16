@@ -15,9 +15,18 @@ export KNOWLEDGE_FACTORY_HOME="${KNOWLEDGE_FACTORY_HOME:-${PROJECT_DIR}}"
 
 if command -v uv >/dev/null 2>&1; then
   cd "${PROJECT_DIR}"
-  exec uv run kf run "$@"
+  cmd=(uv run kf run "$@")
 elif [ -f "${PROJECT_DIR}/.venv/bin/python" ]; then
-  exec "${PROJECT_DIR}/.venv/bin/python" -m knowledge_factory run "$@"
+  cmd=("${PROJECT_DIR}/.venv/bin/python" -m knowledge_factory run "$@")
 else
-  exec python3 -m knowledge_factory run "$@"
+  cmd=(python3 -m knowledge_factory run "$@")
+fi
+
+cd "${PROJECT_DIR}"
+if "${cmd[@]}"; then
+  exit 0
+else
+  status=$?
+  "${SCRIPT_DIR}/alert.sh" "pipeline exited with status ${status}; see journalctl -u knowledge-factory" || true
+  exit "${status}"
 fi

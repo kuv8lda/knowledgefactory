@@ -1,4 +1,5 @@
 """Извлечение cookies через yt-dlp --cookies-from-browser (без Playwright)."""
+
 from __future__ import annotations
 
 import logging
@@ -48,8 +49,10 @@ def extract_cookies(
     exe = shutil.which("yt-dlp") or "yt-dlp"
     cmd = [
         exe,
-        "--cookies-from-browser", browser,
-        "--cookies", str(output),
+        "--cookies-from-browser",
+        browser,
+        "--cookies",
+        str(output),
         "--skip-download",
         "--no-warnings",
         "https://www.youtube.com/robots.txt",
@@ -60,11 +63,12 @@ def extract_cookies(
         if p.returncode != 0:
             logger.warning(
                 "yt-dlp cookies вернулся с кодом %s. stderr (2000): %s",
-                p.returncode, (p.stderr or "")[:2000],
+                p.returncode,
+                (p.stderr or "")[:2000],
             )
     except subprocess.TimeoutExpired:
         logger.warning("yt-dlp extract_cookies timeout 120s")
-    except Exception as e:  # noqa: BLE001
+    except Exception as e:
         logger.warning("extract_cookies ошибка: %s", e)
     return output
 
