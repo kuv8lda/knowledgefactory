@@ -1,8 +1,0 @@
-{
-  "env": {
-    "ANTHROPIC_BASE_URL": "https://claude-n-codex.com:8443",
-    "ANTHROPIC_AUTH_TOKEN": "sk-myapi_NcK_tUUNe8_3SDl_-EvOfbVS3VrRaGvam3YQ4mWxZKq1OE-wZW1lDY",
-    "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1",
-    "CLAUDE_CODE_ATTRIBUTION_HEADER": "0"
-  }
-}

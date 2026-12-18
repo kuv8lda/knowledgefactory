@@ -25,7 +25,8 @@ class LlmSettings(BaseModel):
 
 class ProcessingSettings(BaseModel):
     batch_size: int = 20
-    max_workers: int = 2
+    max_workers: int = 1
+    scan_window: int = Field(default=30, gt=0)
     max_videos_per_channel: int = 5
     max_channels_per_run: int | None = 20
     dry_run_videos: int = 10

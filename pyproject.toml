@@ -21,6 +21,10 @@ dependencies = [
     "pyyaml>=6.0.2",
     "python-dotenv>=1.0.1",
     "rich>=13.8.0",
+    "scikit-learn>=1.5.0",
+    "scipy>=1.13.0",
+    "numpy>=2.0.0",
+    "threadpoolctl>=3.5.0",
 ]
 
 [project.scripts]
@@ -35,9 +39,6 @@ dev = [
     "mypy>=1.11.0",
     "types-PyYAML>=6.0.12.20240917",
     "types-requests>=2.32.0",
-    "numpy>=2.0.0",
-    "scipy>=1.13.0",
-    "scikit-learn>=1.5.0",
 ]
 
 [tool.hatch.build.targets.wheel]

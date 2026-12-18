@@ -3,7 +3,10 @@
 from __future__ import annotations
 
 import importlib
+import signal
 import sqlite3
+import subprocess
+import sys
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 from pathlib import Path
@@ -44,7 +47,7 @@ def test_channel_scan_checkpoint_survives_reopen(tmp_path: Path) -> None:
             "last_complete_at": 100,
         }
         assert db.get_channel_watermark("other", "fp1") is None
-        assert db.connection.execute("PRAGMA user_version").fetchone()[0] == 1
+        assert db.connection.execute("PRAGMA user_version").fetchone()[0] == 6
 
 
 def test_incomplete_channel_scan_preserves_complete_marker(tmp_path: Path) -> None:
@@ -175,7 +178,7 @@ def test_five_tables_and_reopen_preserve_work(tmp_path: Path) -> None:
     with closing(sqlite3.connect(path)) as conn, conn:
         tables = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
         assert {"queue", "channel_watermarks", "cues", "mechanisms", "evidence"} <= tables
-        assert conn.execute("PRAGMA user_version").fetchone()[0] == 1
+        assert conn.execute("PRAGMA user_version").fetchone()[0] == 6
 
 
 def test_checkpoint_releases_lease_after_one_step(tmp_path: Path) -> None:
@@ -369,12 +372,108 @@ def test_status_summary_reports_health_without_payloads(tmp_path: Path) -> None:
         db.enqueue("lmnopqrstuv")
         claim = db.claim("worker", now=100, lease_seconds=20)
         assert claim is not None
-        db.retry(claim, "temporary provider failure", now=101, delay_seconds=60, max_retries=3)
+        db.retry(claim, "temporary provider failure", now=101, error_class="timeout")
         summary = db.status_summary(now=110)
 
     assert summary["total"] == 2
     assert summary["by_status"] == {"pending": 2}
     assert summary["retries"] == 1
     assert summary["active_leases"] == 0
-    assert summary["errors"][0]["error"] == "temporary provider failure"
+    assert summary["errors"][0]["error"] == "timeout"
     assert "payload" not in summary["errors"][0]
+
+
+def test_v1_migrations_keep_evidence_leases_triggers_and_raw_transcripts(tmp_path: Path) -> None:
+    from knowledge_factory.core.sqlite_store import _SCHEMA
+
+    path = tmp_path / "v1.sqlite3"
+    with closing(sqlite3.connect(path)) as conn, conn:
+        conn.executescript(_SCHEMA)
+        conn.execute("PRAGMA user_version=1")
+        conn.execute(
+            "INSERT INTO queue(video_id,url,status,payload_json,lease_owner,lease_token,lease_until) "
+            "VALUES ('abcdefghijk','fixture','fetched',?,'previous',7,120)",
+            ('{"transcript_sha256":"r","raw_subtitles":"raw fixture","subtitle_format":"vtt"}',),
+        )
+        conn.execute(
+            "INSERT INTO queue(video_id,url,status,payload_json) VALUES ('lmnopqrstuv','fixture',"
+            "'fetched','{\"transcript_status\":\"no_subs\"}')"
+        )
+        conn.execute("INSERT INTO cues VALUES ('abcdefghijk','r',0,1,2,'quote')")
+        conn.execute("INSERT INTO mechanisms(id,statement) VALUES ('m1','mechanism')")
+        conn.execute("INSERT INTO evidence VALUES ('m1','abcdefghijk','r',0,'quote','verified')")
+        conn.execute("CREATE TABLE fixture_audit (video_id TEXT)")
+        conn.execute(
+            "CREATE TRIGGER fixture_trigger AFTER INSERT ON queue BEGIN "
+            "INSERT INTO fixture_audit VALUES (new.video_id); END"
+        )
+
+    with store(path) as db:
+        assert db.connection.execute("PRAGMA user_version").fetchone()[0] == 6
+        assert db.connection.execute("PRAGMA foreign_key_check").fetchall() == []
+        assert db.connection.execute("SELECT quote FROM evidence").fetchone()[0] == "quote"
+        assert db.get("abcdefghijk")["lease_token"] == 7
+        assert db.get("abcdefghijk")["lease_owner"] == "previous"
+        assert db.status_summary(now=119)["skips"] == {"no_subs": 1}
+        claim = db.claim("new", status="fetched", now=120)
+        assert claim.video_id == "abcdefghijk"
+        db.checkpoint(claim, "quick_done", {"other": True}, now=121)
+        assert db.load_cues("abcdefghijk")[0]["text"] == "quote"
+        assert db.load_transcript("abcdefghijk", "r") == {
+            "format": "vtt",
+            "raw_subtitles": "raw fixture",
+        }
+        assert db.claim("new", status="fetched", now=122) is None
+        db.enqueue("wxyzABCDEFG")
+        assert db.connection.execute("SELECT video_id FROM fixture_audit").fetchone()[0] == (
+            "wxyzABCDEFG"
+        )
+
+
+@pytest.mark.parametrize("crash_point", ["before_claim", "before_checkpoint", "after_checkpoint"])
+def test_sigkill_leaves_only_unfinished_fetch_eligible(tmp_path: Path, crash_point: str) -> None:
+    path = tmp_path / "queue.sqlite3"
+    with store(path) as db:
+        db.enqueue("abcdefghijk")
+
+    script = """
+import os
+import signal
+import sys
+from pathlib import Path
+from knowledge_factory.core.sqlite_store import SQLiteStore
+
+with SQLiteStore(Path(sys.argv[1])) as db:
+    if sys.argv[2] == "before_claim":
+        os.kill(os.getpid(), signal.SIGKILL)
+    claim = db.claim("crashing", now=100, lease_seconds=10)
+    if sys.argv[2] == "before_checkpoint":
+        os.kill(os.getpid(), signal.SIGKILL)
+    db.checkpoint_fetch(
+        claim, {"transcript_sha256": "r", "raw_subtitles": "fixture raw"},
+        [{"cue_index": 0, "start_sec": 1, "end_sec": 2, "text": "quote"}], now=101,
+    )
+    os.kill(os.getpid(), signal.SIGKILL)
+"""
+    result = subprocess.run(
+        [sys.executable, "-c", script, str(path), crash_point],
+        check=False,
+        timeout=15,
+    )
+    assert result.returncode == -signal.SIGKILL
+    with store(path) as db:
+        saved = crash_point == "after_checkpoint"
+        assert len(db.load_cues("abcdefghijk")) == int(saved)
+        claim = db.claim("restarted", status="pending", now=110)
+        if saved:
+            assert claim is None
+        else:
+            assert claim is not None
+            db.checkpoint_fetch(
+                claim,
+                {"transcript_sha256": "r", "raw_subtitles": "fixture raw"},
+                [{"cue_index": 0, "start_sec": 1, "end_sec": 2, "text": "quote"}],
+                now=111,
+            )
+        assert len(db.load_cues("abcdefghijk")) == 1
+        assert db.load_transcript("abcdefghijk", "r")["raw_subtitles"] == "fixture raw"

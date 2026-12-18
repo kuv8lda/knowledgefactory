@@ -7,12 +7,37 @@ from __future__ import annotations
 
 import logging
 import time
-from typing import Any
+from contextlib import suppress
+from decimal import Decimal
+from email.utils import parsedate_to_datetime
+from typing import TYPE_CHECKING, Any
 
-from openai import APIError, APITimeoutError, InternalServerError, OpenAI, RateLimitError
+import httpx
+from openai import (
+    APIError,
+    APIStatusError,
+    APITimeoutError,
+    InternalServerError,
+    OpenAI,
+    RateLimitError,
+)
 
+from .batch import BatchWorker
 from .config import AppSettings, get_settings
+from .operations import (
+    BudgetBlockedError,
+    OperationLedger,
+    OperationRequest,
+    ProviderRejectionError,
+    Receipt,
+    canonical_json,
+    request_fingerprint,
+    usd_nanos,
+)
 from .text import strip_reasoning
+
+if TYPE_CHECKING:
+    from .sqlite_store import SQLiteStore
 
 logger = logging.getLogger(__name__)
 
@@ -50,6 +75,87 @@ class LlmClient:
             input=text, model=model, encoding_format="float", timeout=60
         )
         return response.model_dump()
+
+    def managed_chat(
+        self, ledger: OperationLedger, request: OperationRequest, params: dict[str, Any]
+    ) -> Receipt:
+        """Execute one budgeted chat request with a durable receipt and no fallback."""
+        self._validate_managed_request(request, "chat", params)
+        if type(params.get("max_tokens")) is not int or not (
+            0 < params["max_tokens"] <= request.output_units
+        ):
+            raise BudgetBlockedError("chat output cap exceeds the reserved units")
+        return ledger.execute(request, lambda: self._managed_send("chat", params))
+
+    def managed_embed(
+        self, ledger: OperationLedger, request: OperationRequest, params: dict[str, Any]
+    ) -> Receipt:
+        self._validate_managed_request(request, "embed", params)
+        return ledger.execute(request, lambda: self._managed_send("embed", params))
+
+    def batch_worker(self, queue: SQLiteStore) -> BatchWorker:
+        """Create a worker for the OpenRouter Batch endpoint."""
+        expected = "https://openrouter.ai/api/v1"
+        if self.settings.llm.base_url.rstrip("/") != expected:
+            raise ValueError("the Batch API requires the OpenRouter endpoint")
+        transport = httpx.Client(
+            base_url=expected + "/",
+            headers={"Authorization": f"Bearer {self.settings.require_openrouter_key()}"},
+            timeout=httpx.Timeout(timeout=60, connect=10),
+            follow_redirects=False,
+        )
+        return BatchWorker(queue, transport)
+
+    def _validate_managed_request(
+        self, request: OperationRequest, kind: str, params: dict[str, Any]
+    ) -> None:
+        allowed = (
+            {"model", "messages", "temperature", "max_tokens", "response_format"}
+            if kind == "chat"
+            else {"model", "input", "encoding_format"}
+        )
+        if params.keys() - allowed:
+            raise BudgetBlockedError("unsupported request parameters")
+        if request.request_hash != request_fingerprint([kind, params]):
+            raise BudgetBlockedError("reserved fingerprint differs from the outgoing request")
+        if params.get("model") != request.tariff.model:
+            raise BudgetBlockedError("outgoing model differs from the reserved tariff")
+        if request.input_units < len(canonical_json(params).encode("utf-8")):
+            raise BudgetBlockedError("reserved input units lack the request byte bound")
+
+    def _managed_send(self, kind: str, params: dict[str, Any]) -> Receipt:
+        self._throttle()
+        client = self.client.with_options(max_retries=0)
+        try:
+            if kind == "chat":
+                response = client.chat.completions.create(**params).model_dump()
+            else:
+                response = client.embeddings.create(**params).model_dump()
+        except APIStatusError as error:
+            if error.status_code not in (400, 401, 403, 404, 429):
+                raise
+            delay: float | None = None
+            retry_after = error.response.headers.get("Retry-After")
+            if retry_after is not None:
+                try:
+                    delay = float(retry_after)
+                except ValueError:
+                    with suppress(ValueError, TypeError, OverflowError):
+                        delay = parsedate_to_datetime(retry_after).timestamp() - time.time()
+            raise ProviderRejectionError(error.status_code, delay) from None
+
+        usage = response["usage"]
+        response_id = response["id"]
+        if not isinstance(response_id, str) or not response_id:
+            raise ValueError("provider response has no receipt ID")
+        # BYOK fees alone do not account for the upstream invoice. Keep the
+        # upper-bound reservation while making a confirmed result reusable.
+        actual = (
+            usd_nanos(Decimal(str(usage["cost"])))
+            if usage.get("is_byok") is False and usage.get("cost") is not None
+            else None
+        )
+        return Receipt(f"openrouter:{response_id}", actual, response)
 
     def chat(
         self,

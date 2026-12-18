@@ -48,6 +48,7 @@ def test_fresh_fetch_never_reuses_untimed_legacy_file(tmp_path, monkeypatch, has
         results = list(cli._iter_videos_for_run(AppSettings(), queue=db))
         item = db.get("abcdefghijk")
         assert item["status"] == "fetched"
+        assert item["skip_reason"] == (None if has_subtitles else "no_subs")
         assert item["payload"]["transcript_status"] == ("ready" if has_subtitles else "no_subs")
         assert item["lease_owner"] is None
         saved = db.load_cues("abcdefghijk")
@@ -337,3 +338,45 @@ def test_fetch_only_cli_does_not_invoke_legacy_pipeline(tmp_path, monkeypatch):
     legacy.assert_not_called()
     with SQLiteStore(tmp_path / "queue.sqlite3") as db:
         assert db.get("abcdefghijk")["status"] == "fetched"
+
+
+def test_fetch_only_regular_window_and_explicit_inventory(tmp_path, monkeypatch):
+    from contextlib import contextmanager
+
+    from knowledge_factory.core import config
+    from knowledge_factory.ingest import manifest
+
+    candidate = configure(monkeypatch)
+    channels = ["https://www.youtube.com/@alpha", "https://www.youtube.com/@beta"]
+    videos = ("lmnopqrstuv", "wxyzABCDEFG")
+    monkeypatch.setattr(
+        AppSettings, "load_sources_yaml", lambda self: SourcesYaml(youtube_channels=channels)
+    )
+    settings = AppSettings(processing={"scan_window": 7})
+    monkeypatch.setattr(config, "get_settings", lambda: settings)
+    monkeypatch.setattr(cli, "_setup_logger_if_needed", lambda _settings: None)
+    monkeypatch.setattr(cli._paths, "state_dir", lambda: tmp_path)
+    monkeypatch.setattr(cli._paths, "ensure_all_dirs", lambda: None)
+    fetch = Mock(return_value=transcript())
+    monkeypatch.setattr(youtube, "fetch_cued_transcript", fetch)
+    calls = []
+
+    @contextmanager
+    def scan(channel, output, *, window_size):
+        calls.append(window_size)
+        yield manifest.ScanResult(
+            iter([videos[channels.index(channel)]]), window_size is None, window_size, None
+        )
+
+    monkeypatch.setattr(manifest, "scan_channel_inventory", scan)
+    assert cli.main(["run", "--fetch-only"]) == 0
+    assert calls == [7, 7]
+    assert fetch.call_count == 3
+    assert cli.main(["run", "--fetch-only", "--full-inventory"]) == 0
+    assert calls == [7, 7, None, None]
+    assert fetch.call_count == 3
+    with SQLiteStore(tmp_path / "queue.sqlite3") as db:
+        assert db.count() == 3
+        assert db.get(candidate.video_id)["status"] == "fetched"
+        for channel in channels:
+            assert db.get_channel_watermark(channel, manifest.channel_fingerprint(channel))

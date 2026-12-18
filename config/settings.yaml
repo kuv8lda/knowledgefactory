@@ -9,7 +9,8 @@ llm:
 
 processing:
   batch_size: 20
-  max_workers: 2
+  max_workers: 1
+  scan_window: 30
   max_videos_per_channel: 1
   max_channels_per_run: null
   dry_run_videos: 10
