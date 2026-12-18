@@ -10,6 +10,9 @@ docker image inspect "${image}" --format '{{.Id}}'
 status=0
 run sh -ec '
   read -r quota period </sys/fs/cgroup/cpu.max
+  cat /sys/fs/cgroup/cpu.max /sys/fs/cgroup/memory.max /sys/fs/cgroup/memory.swap.max
+  cat /proc/swaps
+  ls /sys/class/net
   test "${quota}" = "${period}"
   test "$(cat /sys/fs/cgroup/memory.max)" = 2147483648
   test "$(cat /sys/fs/cgroup/memory.swap.max)" = 4294967296

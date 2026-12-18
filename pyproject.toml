@@ -1,5 +1,5 @@
 [build-system]
-requires = ["hatchling"]
+requires = ["hatchling==1.28.0"]
 build-backend = "hatchling.build"
 
 [project]
@@ -44,6 +44,9 @@ dev = [
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/knowledge_factory"]
+
+[dependency-groups]
+build = ["hatchling==1.28.0"]
 
 [tool.ruff]
 line-length = 100
