@@ -118,7 +118,40 @@ _SCHEMA_V4 = (
     """,
     "CREATE INDEX selected_wave_text ON wave_candidates(text_sha256) WHERE selected=1",
 )
-_SCHEMA_VERSION = 4
+_SCHEMA_V5 = (
+    """
+    CREATE TABLE document_embeddings (
+        text_sha256 TEXT NOT NULL,
+        model TEXT NOT NULL,
+        dimensions INTEGER NOT NULL,
+        version TEXT NOT NULL,
+        vector BLOB NOT NULL CHECK(length(vector) = 4*dimensions),
+        PRIMARY KEY(text_sha256, model, dimensions, version)
+    )
+    """,
+    """
+    CREATE TABLE cluster_runs (
+        run_id TEXT PRIMARY KEY,
+        wave_id TEXT NOT NULL REFERENCES waves(wave_id),
+        model TEXT NOT NULL,
+        dimensions INTEGER NOT NULL,
+        embedding_version TEXT NOT NULL,
+        cluster_version TEXT NOT NULL,
+        minimum_size INTEGER NOT NULL
+    )
+    """,
+    """
+    CREATE TABLE cluster_members (
+        run_id TEXT NOT NULL REFERENCES cluster_runs(run_id),
+        video_id TEXT NOT NULL REFERENCES queue(video_id),
+        representative_id TEXT NOT NULL REFERENCES queue(video_id),
+        noise INTEGER NOT NULL CHECK(noise IN (0,1)),
+        PRIMARY KEY(run_id, video_id)
+    )
+    """,
+)
+_MIGRATIONS = {1: _SCHEMA_V2, 2: OPERATIONS_SCHEMA, 3: _SCHEMA_V4, 4: _SCHEMA_V5}
+_SCHEMA_VERSION = 5
 _NEXT = {
     "pending": "fetched",
     "fetched": "quick_done",
@@ -198,26 +231,19 @@ class SQLiteStore:
             self.connection.execute("PRAGMA synchronous=FULL")
             self.connection.execute("BEGIN IMMEDIATE")
             version = self.connection.execute("PRAGMA user_version").fetchone()[0]
+            if not 0 <= version <= _SCHEMA_VERSION:
+                raise ValueError(f"unsupported SQLite schema version: {version}")
             if version == 0:
                 # executescript would commit before executing the schema.
                 for statement in _SCHEMA.split(";"):
                     if statement.strip():
                         self.connection.execute(statement)
                 version = 1
-            if version == 1:
-                for statement in _SCHEMA_V2:
-                    self.connection.execute(statement)
-                version = 2
-            if version == 2:
-                for statement in OPERATIONS_SCHEMA:
-                    self.connection.execute(statement)
-                version = 3
-            if version == 3:
-                for statement in _SCHEMA_V4:
-                    self.connection.execute(statement)
+            if version < _SCHEMA_VERSION:
+                for migration in range(version, _SCHEMA_VERSION):
+                    for statement in _MIGRATIONS[migration]:
+                        self.connection.execute(statement)
                 self.connection.execute(f"PRAGMA user_version={_SCHEMA_VERSION}")
-            elif version != _SCHEMA_VERSION:
-                raise ValueError(f"unsupported SQLite schema version: {version}")
             self.connection.commit()
         except BaseException:
             self.connection.rollback()
@@ -377,6 +403,7 @@ class SQLiteStore:
         now: float | None = None,
         lease_seconds: float = 1800,
         status: str | None = None,
+        video_id: str | None = None,
     ) -> Claim | None:
         if not owner or lease_seconds <= 0:
             raise ValueError("owner and positive lease duration are required")
@@ -393,8 +420,9 @@ class SQLiteStore:
                 "SELECT * FROM queue WHERE status NOT IN ('done','failed') "
                 "AND skip_reason IS NULL "
                 "AND next_attempt_at<=? AND (lease_until IS NULL OR lease_until<=?) "
-                "AND external_state='none' AND (? IS NULL OR status=?) ORDER BY rowid LIMIT 1",
-                (now, now, status, status),
+                "AND external_state='none' AND (? IS NULL OR status=?) "
+                "AND (? IS NULL OR video_id=?) ORDER BY rowid LIMIT 1",
+                (now, now, status, status, video_id, video_id),
             ).fetchone()
             if row is None:
                 return None
