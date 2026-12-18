@@ -55,7 +55,7 @@ def setup_logging(
         )
         file_handler.setLevel(level_int)
         file_handler.setFormatter(fmt)
-        setattr(file_handler, "_kf_marker", True)
+        vars(file_handler)["_kf_marker"] = True
         root.addHandler(file_handler)
 
         console = logging.StreamHandler()

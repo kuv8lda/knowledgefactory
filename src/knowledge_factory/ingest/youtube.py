@@ -87,7 +87,7 @@ def _yt_dlp_base_args(settings: AppSettings) -> list[str]:
     sleep_s = getattr(settings.processing, "yt_dlp_sleep_requests_s", 2.0)
     args.extend(["--sleep-requests", str(sleep_s)])
     cookies = settings.cookies.file
-    cookies_path = Path(cookies) if not Path(cookies).is_absolute() else Path(cookies)
+    cookies_path = Path(cookies)
     if not cookies_path.is_absolute():
         cookies_path = _paths.project_root() / cookies_path
     if cookies_path.exists():
@@ -580,7 +580,7 @@ def fetch_channel_videos(
             target = f"https://www.youtube.com{target}"
         else:
             target = f"https://www.youtube.com/c/{target}"
-    rc, out, err = run_yt_dlp_retries(
+    _rc, out, err = run_yt_dlp_retries(
         [
             "--flat-playlist",
             "--print",

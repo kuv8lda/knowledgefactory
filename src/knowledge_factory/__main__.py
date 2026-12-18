@@ -69,9 +69,9 @@ def _cmd_status(args: argparse.Namespace) -> int:
     src = get_settings().load_sources_yaml()
     manual_count = len(get_settings().load_manual_urls())
 
-    _, console, Table = _rich()
-    if console is not None and Table is not None:
-        t = Table(title="Knowledge Factory status")
+    _, console, table_class = _rich()
+    if console is not None and table_class is not None:
+        t = table_class(title="Knowledge Factory status")
         t.add_column("Метрика", style="bold")
         t.add_column("Значение", justify="right")
         t.add_row("Каналов в sources.yaml", str(len(src.youtube_channels or [])))

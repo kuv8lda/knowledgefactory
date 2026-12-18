@@ -189,9 +189,8 @@ def _to_date_iso(value: object) -> str:
         return value.astimezone(UTC).date().isoformat()
     if isinstance(value, date):
         return value.isoformat()
-    if isinstance(value, str):
-        if re.match(r"^\d{4}-\d{2}-\d{2}", value):
-            return value[:10]
+    if isinstance(value, str) and re.match(r"^\d{4}-\d{2}-\d{2}", value):
+        return value[:10]
     return ""
 
 
@@ -341,11 +340,12 @@ def publish(annotated: AnnotatedVideo) -> None:
     from ..publish.telegram import send_to_telegram
 
     settings = get_settings()
-    if (settings.telegram_bot_token or settings.telegram.bot_token) and (
-        settings.telegram_channel_id or settings.telegram.channel_id
+    if (
+        (settings.telegram_bot_token or settings.telegram.bot_token)
+        and (settings.telegram_channel_id or settings.telegram.channel_id)
+        and not send_to_telegram(telegram_message(annotated), annotated.url, settings)
     ):
-        if not send_to_telegram(telegram_message(annotated), annotated.url, settings):
-            raise RuntimeError("Telegram publication failed")
+        raise RuntimeError("Telegram publication failed")
 
 
 __all__ = [
