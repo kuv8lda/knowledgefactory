@@ -12,4 +12,4 @@ COPY . .
 RUN --mount=type=bind,from=uv,source=/uv,target=/usr/local/bin/uv \
     --mount=type=secret,id=proxy_ca,target=/etc/ssl/certs/ca-certificates.crt \
     uv sync --system-certs --locked --extra dev --group build --no-install-project && \
-    uv sync --offline --locked --extra dev --group build --no-build-isolation
+    uv sync --offline --locked --extra dev --group build --no-build-isolation --no-editable
