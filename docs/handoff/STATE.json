@@ -1,0 +1,154 @@
+{
+  "format": 1,
+  "base_sha": "7c1d00195b5237e0789faf0720434e4115d4ee4f",
+  "work_branch": "work/personal-1",
+  "started_at_utc": "2026-12-18T06:03:16+00:00",
+  "deadline_utc": "2026-12-28T06:03:16+00:00",
+  "last_verified_code_sha": null,
+  "remote_checkpoint": "5d25a334c10735f565b9a60e2b2c86ac023d9968",
+  "active_task": "K02",
+  "next_task": "K02",
+  "next_step": "Выделить один шаг fetch, добавить регулярное окно и миграцию v1 с сохранением cues и сырой версии.",
+  "external_run_authorized": false,
+  "development_api_spend_usd": "0.00",
+  "results": [
+    {
+      "id": "K01",
+      "issue": 3,
+      "status": "BLOCKED",
+      "code_sha": "5d25a334c10735f565b9a60e2b2c86ac023d9968",
+      "checks": [
+        "PR #1 SHA 5af4d48 является предком исходного SHA 7c1d001. Старый bundle и 1698a1e не найдены.",
+        "Очищенный снимок Git, Dockerfile и uv.lock собраны с CPython 3.13.18, image sha256:835d9341ff915d59d1db8377b0f242f0298d524d86eae8df16479643f65b7c7b.",
+        "В контейнере с --network=none 164 исходных и 6 новых тестов прошли. На базе 7c1d001 пять новых тестов показали регрессию. Контейнер видел только lo, запуск указан в README.",
+        "Ruff check: 117 замечаний на базе и на кандидате, без отключения правил. Ruff format: из исходных файлов остался ingest/youtube.py.",
+        "Из снимка удалены встроенные параметры авторизации, локальный индекс, кэш и ссылки на рабочие деревья. Проверка текущих отслеживаемых файлов по сигнатурам ключей совпадений не нашла.",
+        "mypy src: 24 файла, ошибок нет на базе и на кандидате."
+      ],
+      "blockers": [
+        "Docker 29.9.2 rootless, CgroupDriver=none. Контейнер показал 2 CPU, 8 GiB памяти и отсутствие swap, несмотря на запрошенные лимиты.",
+        "Для приёмки нужен Docker с действующими ограничениями CPU, RAM и swap. SQLite mode=ro не меняет основной файл БД и может пользоваться служебными WAL/SHM-файлами."
+      ]
+    },
+    {
+      "id": "K02",
+      "issue": 4,
+      "status": "WORKING",
+      "code_sha": null,
+      "checks": [],
+      "blockers": []
+    },
+    {
+      "id": "K03",
+      "issue": 5,
+      "status": "TODO",
+      "code_sha": null,
+      "checks": [],
+      "blockers": []
+    },
+    {
+      "id": "K04",
+      "issue": 6,
+      "status": "TODO",
+      "code_sha": null,
+      "checks": [],
+      "blockers": []
+    },
+    {
+      "id": "K05",
+      "issue": 7,
+      "status": "TODO",
+      "code_sha": null,
+      "checks": [],
+      "blockers": []
+    },
+    {
+      "id": "K06",
+      "issue": 8,
+      "status": "TODO",
+      "code_sha": null,
+      "checks": [],
+      "blockers": []
+    },
+    {
+      "id": "K07",
+      "issue": 9,
+      "status": "TODO",
+      "code_sha": null,
+      "checks": [],
+      "blockers": []
+    },
+    {
+      "id": "K08",
+      "issue": 10,
+      "status": "TODO",
+      "code_sha": null,
+      "checks": [],
+      "blockers": []
+    },
+    {
+      "id": "K09",
+      "issue": 11,
+      "status": "TODO",
+      "code_sha": null,
+      "checks": [],
+      "blockers": []
+    },
+    {
+      "id": "K10",
+      "issue": 12,
+      "status": "TODO",
+      "code_sha": null,
+      "checks": [],
+      "blockers": []
+    },
+    {
+      "id": "K11",
+      "issue": 13,
+      "status": "TODO",
+      "code_sha": null,
+      "checks": [],
+      "blockers": []
+    },
+    {
+      "id": "K12",
+      "issue": 14,
+      "status": "TODO",
+      "code_sha": null,
+      "checks": [],
+      "blockers": []
+    },
+    {
+      "id": "K13",
+      "issue": 15,
+      "status": "TODO",
+      "code_sha": null,
+      "checks": [],
+      "blockers": []
+    },
+    {
+      "id": "F01",
+      "issue": 16,
+      "status": "DEFERRED",
+      "code_sha": null,
+      "checks": [],
+      "blockers": []
+    },
+    {
+      "id": "F02",
+      "issue": 17,
+      "status": "DEFERRED",
+      "code_sha": null,
+      "checks": [],
+      "blockers": []
+    },
+    {
+      "id": "F03",
+      "issue": 18,
+      "status": "DEFERRED",
+      "code_sha": null,
+      "checks": [],
+      "blockers": []
+    }
+  ]
+}
