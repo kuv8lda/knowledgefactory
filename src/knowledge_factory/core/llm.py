@@ -10,8 +10,9 @@ import time
 from contextlib import suppress
 from decimal import Decimal
 from email.utils import parsedate_to_datetime
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
+import httpx
 from openai import (
     APIError,
     APIStatusError,
@@ -21,6 +22,7 @@ from openai import (
     RateLimitError,
 )
 
+from .batch import BatchWorker
 from .config import AppSettings, get_settings
 from .operations import (
     BudgetBlockedError,
@@ -33,6 +35,9 @@ from .operations import (
     usd_nanos,
 )
 from .text import strip_reasoning
+
+if TYPE_CHECKING:
+    from .sqlite_store import SQLiteStore
 
 logger = logging.getLogger(__name__)
 
@@ -88,6 +93,19 @@ class LlmClient:
         self._validate_managed_request(request, "embed", params)
         return ledger.execute(request, lambda: self._managed_send("embed", params))
 
+    def batch_worker(self, queue: SQLiteStore) -> BatchWorker:
+        """Create a worker for the OpenRouter Batch endpoint."""
+        expected = "https://openrouter.ai/api/v1"
+        if self.settings.llm.base_url.rstrip("/") != expected:
+            raise ValueError("the Batch API requires the OpenRouter endpoint")
+        transport = httpx.Client(
+            base_url=expected + "/",
+            headers={"Authorization": f"Bearer {self.settings.require_openrouter_key()}"},
+            timeout=httpx.Timeout(timeout=60, connect=10),
+            follow_redirects=False,
+        )
+        return BatchWorker(queue, transport)
+
     def _validate_managed_request(
         self, request: OperationRequest, kind: str, params: dict[str, Any]
     ) -> None:
@@ -130,7 +148,13 @@ class LlmClient:
         response_id = response["id"]
         if not isinstance(response_id, str) or not response_id:
             raise ValueError("provider response has no receipt ID")
-        actual = usd_nanos(Decimal(str(usage["cost"])))
+        # BYOK fees alone do not account for the upstream invoice. Keep the
+        # upper-bound reservation while making a confirmed result reusable.
+        actual = (
+            usd_nanos(Decimal(str(usage["cost"])))
+            if usage.get("is_byok") is False and usage.get("cost") is not None
+            else None
+        )
         return Receipt(f"openrouter:{response_id}", actual, response)
 
     def chat(

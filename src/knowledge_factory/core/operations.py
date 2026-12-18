@@ -129,7 +129,7 @@ class OperationRequest:
 @dataclass(frozen=True)
 class Receipt:
     id: str
-    actual_nanos: int
+    actual_nanos: int | None
     result: dict[str, Any]
 
 
@@ -156,7 +156,7 @@ class OperationLedger:
     def totals(self, period: str) -> dict[str, int]:
         row = self.connection.execute(
             "SELECT coalesce(sum(actual_nanos),0) AS spent, "
-            "coalesce(sum(CASE WHEN state IN ('prepared','unknown') THEN reserve_nanos ELSE 0 END),0)"
+            "coalesce(sum(CASE WHEN actual_nanos IS NULL THEN reserve_nanos ELSE 0 END),0)"
             " AS reserved, coalesce(sum(CASE WHEN priority=0 THEN "
             "coalesce(actual_nanos,reserve_nanos) ELSE 0 END),0) AS ordinary "
             "FROM operations WHERE period=? AND state!='rejected'",
@@ -229,6 +229,9 @@ class OperationLedger:
             raise OperationBlockedError("operation has no prepared intent")
         return row
 
+    def state(self, key: str) -> str:
+        return str(self._get(key)["state"])
+
     def claim_send(self, key: str, *, now: float | None = None) -> Receipt | None:
         """Commit uncertainty before crossing the transport boundary."""
         with self.connection:
@@ -258,17 +261,23 @@ class OperationLedger:
     def settle(self, key: str, receipt: Receipt, *, now: float | None = None) -> None:
         if not receipt.id:
             raise ValueError("provider receipt ID is required")
-        actual = _money_amount(receipt.actual_nanos)
+        actual = _money_amount(receipt.actual_nanos) if receipt.actual_nanos is not None else None
         result = canonical_json(receipt.result)
         with self.connection:
             self.connection.execute("BEGIN IMMEDIATE")
             now = time.time() if now is None else now
             row = self._get(key)
-            if row["state"] == "settled" and (
-                row["receipt_id"],
-                row["actual_nanos"],
-                row["result_json"],
-            ) == (receipt.id, actual, result):
+            if row["state"] == "settled":
+                if (row["receipt_id"], row["result_json"]) != (receipt.id, result):
+                    raise OperationBlockedError("receipt conflicts with recorded operation state")
+                if row["actual_nanos"] == actual or actual is None:
+                    return
+                if row["actual_nanos"] is not None:
+                    raise OperationBlockedError("confirmed receipt cost cannot be changed")
+                self.connection.execute(
+                    "UPDATE operations SET actual_nanos=?,updated_at=? WHERE operation_key=?",
+                    (actual, now, key),
+                )
                 return
             if row["state"] != "unknown":
                 raise OperationBlockedError("receipt conflicts with recorded operation state")
@@ -285,7 +294,7 @@ class OperationLedger:
     def reject(
         self, key: str, refusal: ProviderRejectionError, *, now: float | None = None
     ) -> None:
-        if refusal.status not in (400, 401, 403, 404, 429):
+        if refusal.status not in (400, 401, 402, 403, 404, 413, 429):
             raise ValueError("ambiguous failures cannot release a reservation")
         with self.connection:
             self.connection.execute("BEGIN IMMEDIATE")

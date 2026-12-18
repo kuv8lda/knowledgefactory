@@ -226,3 +226,18 @@ with SQLiteStore(Path(sys.argv[1])) as db:
         assert ledger.totals("archive")["reserved"] == 70
         ledger.settle("killed", Receipt("provider:reconciled", 60, {}))
         assert ledger.totals("archive") == {"spent": 60, "reserved": 0, "ordinary": 60}
+
+
+def test_known_result_with_unconfirmed_invoice_holds_full_reserve(tmp_path):
+    with SQLiteStore(tmp_path / "queue.sqlite3") as store:
+        ledger = OperationLedger(store)
+        ledger.configure("archive", 100)
+        planned = request("fee-only", 70, archive=True)
+        provisional = Receipt("provider:fee-only", None, {"ok": True})
+        send = Mock(return_value=provisional)
+        assert ledger.execute(planned, send, clock=lambda: JAN) == provisional
+        assert ledger.execute(planned, send, clock=lambda: JAN) == provisional
+        send.assert_called_once()
+        assert ledger.totals("archive")["reserved"] == 70
+        ledger.settle(planned.key, Receipt(provisional.id, 50, provisional.result))
+        assert ledger.totals("archive") == {"spent": 50, "reserved": 0, "ordinary": 50}

@@ -12,6 +12,7 @@ from pathlib import Path
 from types import TracebackType
 from typing import Any, Self, cast
 
+from .batch import BATCH_SCHEMA
 from .operations import OPERATIONS_SCHEMA
 
 _SCHEMA = """
@@ -150,8 +151,8 @@ _SCHEMA_V5 = (
     )
     """,
 )
-_MIGRATIONS = {1: _SCHEMA_V2, 2: OPERATIONS_SCHEMA, 3: _SCHEMA_V4, 4: _SCHEMA_V5}
-_SCHEMA_VERSION = 5
+_MIGRATIONS = {1: _SCHEMA_V2, 2: OPERATIONS_SCHEMA, 3: _SCHEMA_V4, 4: _SCHEMA_V5, 5: BATCH_SCHEMA}
+_SCHEMA_VERSION = 6
 _NEXT = {
     "pending": "fetched",
     "fetched": "quick_done",

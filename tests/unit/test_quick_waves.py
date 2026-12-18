@@ -31,7 +31,7 @@ def test_exact_quick_cache_keeps_original_cues_after_reopen(tmp_path, monkeypatc
     client._throttle = lambda: None
     response = {
         "id": "synthetic-quick-receipt",
-        "usage": {"cost": "0.000000002"},
+        "usage": {"cost": "0.000000002", "is_byok": False},
         "choices": [
             {
                 "message": {

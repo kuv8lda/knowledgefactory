@@ -82,7 +82,7 @@ def test_full_text_chunks_are_reused_and_cluster_history_is_immutable(tmp_path, 
         return SimpleNamespace(
             model_dump=lambda: {
                 "id": f"synthetic-embed-{len(sent)}",
-                "usage": {"cost": "0.000000001"},
+                "usage": {"cost": "0.000000001", "is_byok": False},
                 "data": [{"embedding": [1.0, 2.0]}],
             }
         )
