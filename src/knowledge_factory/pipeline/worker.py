@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import fcntl
 import json
+import sqlite3
 import time
 from collections.abc import Iterator
 from contextlib import ExitStack, contextmanager, suppress
@@ -28,6 +29,7 @@ from ..core.operations import (
     usd_nanos,
 )
 from ..core.sqlite_store import SQLiteStore
+from ..future.research import advance as advance_research
 from ..ingest.queue_worker import collect_queue_sources, fetch_queue_step
 from ..ops.backup import create_backup
 from ..ops.monitor import disk_usage, worker_mark
@@ -365,6 +367,10 @@ def run_personal(
                         if wire
                         else None
                     )
+                    try:
+                        advance_research(paths.config_local_dir() / "research.sqlite3")
+                    except (OSError, sqlite3.Error, ValueError):
+                        print("Local research step unavailable", flush=True)
                     result = run_cycle(
                         queue,
                         settings,

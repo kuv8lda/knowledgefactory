@@ -770,6 +770,11 @@ def _build_parser() -> argparse.ArgumentParser:
     p.add_argument("--version", action="version", version=f"kf {__version__}")
     sub = p.add_subparsers(dest="command", required=True)
 
+    from .future.cli import register
+
+    register(sub.add_parser("research", help="Local research dossiers"), "research")
+    register(sub.add_parser("pdi", help="Private owner memory"), "pdi")
+
     sp = sub.add_parser("mark-sent", help="Подтвердить отправку после ручной проверки")
     sp.add_argument("url")
     sp.set_defaults(func=_cmd_mark_sent)
@@ -859,7 +864,7 @@ def main(argv: list[str] | None = None) -> int:
     parser = _build_parser()
     args = parser.parse_args(argv)
     try:
-        if args.func not in (
+        if args.command not in ("pdi", "research") and args.func not in (
             _cmd_queue_status,
             _cmd_backup,
             _cmd_restore,
