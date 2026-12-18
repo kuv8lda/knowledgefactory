@@ -225,6 +225,26 @@ _SCHEMA_V8 = (
     )
     """,
 )
+_SCHEMA_V9 = (
+    """
+    CREATE TABLE daily_digests (
+        issue_id TEXT PRIMARY KEY,
+        local_date TEXT NOT NULL UNIQUE,
+        timezone TEXT NOT NULL,
+        public_json TEXT NOT NULL,
+        script TEXT NOT NULL,
+        weekly_json TEXT
+    )
+    """,
+    "CREATE TABLE attention_alerts (kind TEXT PRIMARY KEY, local_date TEXT NOT NULL)",
+    """
+    CREATE TABLE owner_assessments (
+        mechanism_id TEXT PRIMARY KEY REFERENCES mechanisms(id),
+        judgement TEXT NOT NULL CHECK(judgement IN ('accepted','questionable','rejected','unresolved')),
+        read INTEGER NOT NULL CHECK(read IN (0,1))
+    )
+    """,
+)
 _MIGRATIONS = {
     1: _SCHEMA_V2,
     2: OPERATIONS_SCHEMA,
@@ -233,8 +253,9 @@ _MIGRATIONS = {
     5: BATCH_SCHEMA,
     6: _SCHEMA_V7,
     7: _SCHEMA_V8,
+    8: _SCHEMA_V9,
 }
-_SCHEMA_VERSION = 8
+_SCHEMA_VERSION = 9
 _NEXT = {
     "pending": "fetched",
     "fetched": "quick_done",
