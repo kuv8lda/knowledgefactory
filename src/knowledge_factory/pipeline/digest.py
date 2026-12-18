@@ -14,6 +14,7 @@ from zoneinfo import ZoneInfo
 from pydantic import Field, model_validator
 
 from ..core.operations import canonical_json, request_fingerprint
+from .evidence import PROOF_VERSION
 from .extract import Statement, StrictModel
 from .quick import Domain, Tag
 
@@ -85,7 +86,7 @@ def _cards(queue: SQLiteStore) -> list[Card]:
         "ORDER BY c.rowid LIMIT 1),p.video_id) AS cluster, "
         "(SELECT x.relation FROM evidence_context x WHERE x.mechanism_id=p.mechanism_id "
         "AND x.video_id=p.video_id AND x.revision=p.revision AND x.first_cue=p.first_cue "
-        "AND x.quote=p.quote ORDER BY (x.relation='counterexample') DESC,x.relation LIMIT 1) AS relation "
+        "AND x.quote=p.quote ORDER BY (x.relation IN ('counterexample','exception')) DESC,x.relation LIMIT 1) AS relation "
         "FROM evidence_proofs p JOIN mechanisms m ON m.id=p.mechanism_id "
         "JOIN evidence e ON e.mechanism_id=p.mechanism_id AND e.video_id=p.video_id "
         "AND e.transcript_sha256=p.revision AND e.cue_index=p.first_cue AND e.quote=p.quote "
@@ -93,8 +94,9 @@ def _cards(queue: SQLiteStore) -> list[Card]:
         "JOIN cues b ON b.video_id=p.video_id AND b.transcript_sha256=p.revision AND b.cue_index=p.last_cue "
         "JOIN queue q ON q.video_id=p.video_id AND q.status IN ('extracted','done') "
         "AND q.payload_json ->> '$.transcript_sha256'=p.revision "
-        "WHERE e.verification_status IN ('verified','verified_fuzzy') "
+        "WHERE p.algorithm=? AND e.verification_status IN ('verified','verified_fuzzy') "
         "ORDER BY m.id,(e.verification_status='verified') DESC,p.video_id,a.start_sec",
+        (PROOF_VERSION,),
     ):
         if not _VIDEO_ID.fullmatch(row["video_id"]):
             continue
@@ -211,7 +213,7 @@ def _weekly(cards: list[Card], today: date, zone: ZoneInfo, domains: set[str]) -
 
 
 def _public_card(card: Card) -> dict[str, Any]:
-    source = card.sources[0]
+    source = next(item for item in card.sources if item.relation is None)
     return {
         "id": card.id,
         "name": card.name,
@@ -333,7 +335,12 @@ def freeze_digest(
                 "SELECT mechanism_id FROM owner_assessments WHERE judgement='rejected'"
             )
         }
-        eligible = [card for card in cards if card.id not in rejected]
+        # Delta context may contradict a mechanism. A primary proof must still be current.
+        eligible = [
+            card
+            for card in cards
+            if card.id not in rejected and any(source.relation is None for source in card.sources)
+        ]
         scores = {card.id: _score(card, profile.goals) for card in eligible}
         main = sorted(
             (card for card in eligible if scores[card.id]),

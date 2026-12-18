@@ -19,7 +19,14 @@ from ..core.operations import (
     canonical_json,
     request_fingerprint,
 )
-from .evidence import ALGORITHM, Cue, VerifiedQuote, supports_numeric_details, verify_quote
+from .evidence import (
+    ALGORITHM,
+    PROOF_VERSION,
+    Cue,
+    VerifiedQuote,
+    supports_numeric_details,
+    verify_fragment_quote,
+)
 from .quick import Domain
 
 if TYPE_CHECKING:
@@ -167,7 +174,7 @@ def save_quote(
             quote.text,
             quote.last_cue,
             quote.similarity,
-            ALGORITHM,
+            PROOF_VERSION,
             time.time(),
         ),
     )
@@ -179,12 +186,13 @@ def save_mechanism(
     revision: str,
     candidate: Mechanism,
     fragment: Sequence[Cue],
+    cues: Sequence[Cue],
     version: str,
 ) -> bool:
     verified = [
         proof
         for quote in candidate.quotes
-        if (proof := verify_quote(quote.text, quote.timestamp, fragment)) is not None
+        if (proof := verify_fragment_quote(quote.text, quote.timestamp, fragment, cues)) is not None
     ]
     if (
         len(verified) != len(candidate.quotes)
@@ -294,7 +302,7 @@ def extract_step(
             accepted = rejected = 0
             if candidates is not None:
                 for candidate in candidates.mechanisms:
-                    if save_mechanism(queue, claim, revision, candidate, fragment, version):
+                    if save_mechanism(queue, claim, revision, candidate, fragment, cues, version):
                         accepted += 1
                     else:
                         rejected += 1

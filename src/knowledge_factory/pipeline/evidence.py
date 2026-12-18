@@ -9,7 +9,9 @@ from dataclasses import dataclass
 from difflib import SequenceMatcher
 from itertools import groupby
 
+# Keep existing request identities stable, including uncertain provider submissions.
 ALGORITHM = "cue-quote-v1"
+PROOF_VERSION = "cue-quote-v2"
 _WORD = re.compile(r"[+\-\u2212]?\d+(?:[.,]\d+)*|[^\W\d_]+(?:['\u2019][^\W\d_]+)?|[%°]", re.UNICODE)
 _NUMBER = re.compile(r"[+\-\u2212]?\d+(?:[.,]\d+)*\Z")
 _CLOCK = re.compile(r"(\d{2,4}):([0-5]\d):([0-5]\d)\Z")
@@ -167,11 +169,7 @@ def _candidate(
         return None
     if not any(_negative(token) for token in tokens[start:end]):
         for previous in tokens[max(0, start - 3) : start]:
-            if (
-                previous.cue == first.cue
-                and _negative(previous)
-                and not re.search(r"[.!?;]", source[previous.end : first.start])
-            ):
+            if _negative(previous) and not re.search(r"[.!?;]", source[previous.end : first.start]):
                 return None
     return VerifiedQuote(
         first.cue.index,
@@ -241,3 +239,18 @@ def verify_quote(quote: str, timestamp: str, cues: Sequence[Cue]) -> VerifiedQuo
     if candidates and (len(candidates) == 1 or candidates[0].similarity > candidates[1].similarity):
         return candidates[0]
     return None
+
+
+def verify_fragment_quote(
+    quote: str, timestamp: str, fragment: Sequence[Cue], cues: Sequence[Cue]
+) -> VerifiedQuote | None:
+    """Disambiguate across the whole revision but only credit the presented fragment."""
+    proof = verify_quote(quote, timestamp, cues)
+    if (
+        proof is None
+        or not fragment
+        or proof.first_cue < fragment[0].index
+        or proof.last_cue > fragment[-1].index
+    ):
+        return None
+    return proof

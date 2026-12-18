@@ -199,3 +199,37 @@ def test_fuzzy_threshold_and_russian_source():
     russian = "Ошибка повторилась во всей смете после копирования формулы."
     verified = verify_quote(russian.lower(), "00:00:02", [Cue(0, 2.5, 6, russian)])
     assert verified is not None and verified.text == russian[:-1]
+
+
+def test_negation_just_before_a_subtitle_break_stays_attached():
+    phrase = "increase measured pressure under the same conditions"
+    cues = [Cue(0, 1, 2, "The method does not"), Cue(1, 2, 4, phrase)]
+    assert verify_quote(phrase, "00:00:02", cues) is None
+    assert verify_quote(phrase.replace("pressure", "presure"), "00:00:02", cues) is None
+    assert verify_quote("The method does not " + phrase, "00:00:01", cues) is not None
+    assert verify_quote(phrase, "00:00:02", [Cue(0, 1, 2, "No."), cues[1]]) is not None
+
+
+def test_fragment_does_not_hide_an_unanchored_repeat_in_the_same_video(tmp_path, monkeypatch):
+    phrase = "An unchecked estimate formula spreads an error to every row copying it."
+    cues = [Cue(0, 1, 2, phrase), Cue(1, 4, 6, phrase)]
+    monkeypatch.setattr(extract, "MAX_FRAGMENT_BYTES", 100)
+    candidate = _card(phrase, timestamp="00:00:00")
+    client, _ = _client(monkeypatch, [json.dumps({"mechanisms": [candidate]})])
+    with SQLiteStore(tmp_path / "queue.sqlite3") as db:
+        ledger = OperationLedger(db)
+        ledger.configure("archive", 100_000)
+        _source_queue(db, "abcdefghijk", cues)
+        claim = db.claim("extract", status="fetched_full")
+        extract.extract_step(db, ledger, client, claim, Tariff("v1", "fixture", 1, 1, 1))
+        assert db.connection.execute("SELECT count(*) FROM evidence_proofs").fetchone()[0] == 0
+
+
+def test_other_fragments_cannot_supply_the_only_exact_quote():
+    from knowledge_factory.pipeline.evidence import verify_fragment_quote
+
+    other = Cue(0, 1, 2, "Another passage is visible here.")
+    text = "A fresh example lies outside the presented fragment."
+    cues = [other, Cue(1, 2, 4, text)]
+    assert verify_fragment_quote(text, "00:00:02", [other], cues) is None
+    assert verify_fragment_quote(text, "00:00:02", [cues[1]], cues) is not None

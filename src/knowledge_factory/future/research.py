@@ -224,6 +224,7 @@ def dossier(path: Path, key: str) -> dict[str, Any]:
 def search_corpus(database: Path, query: str) -> list[dict[str, Any]]:
     """Read matching proof excerpts from the existing corpus without copying them."""
     from ..core.sqlite_store import SQLiteStore
+    from ..pipeline.evidence import PROOF_VERSION
 
     query = query.strip().lower()
     if not 2 <= len(query) <= 200:
@@ -242,9 +243,9 @@ def search_corpus(database: Path, query: str) -> list[dict[str, Any]]:
                 "AND c.cue_index=p.first_cue "
                 "JOIN evidence e ON e.mechanism_id=p.mechanism_id AND e.video_id=p.video_id "
                 "AND e.transcript_sha256=p.revision AND e.cue_index=p.first_cue AND e.quote=p.quote "
-                "WHERE e.verification_status IN ('verified','verified_fuzzy') "
+                "WHERE p.algorithm=? AND e.verification_status IN ('verified','verified_fuzzy') "
                 "AND (instr(lower(m.statement),?)>0 OR instr(lower(p.quote),?)>0) "
                 "ORDER BY p.checked_at DESC,m.id,p.video_id,c.start_sec LIMIT 20",
-                (query, query),
+                (PROOF_VERSION, query, query),
             )
         ]

@@ -18,7 +18,7 @@ from ..core.operations import (
     canonical_json,
     request_fingerprint,
 )
-from .evidence import ALGORITHM, Cue, supports_numeric_details, verify_quote
+from .evidence import ALGORITHM, PROOF_VERSION, Cue, supports_numeric_details, verify_fragment_quote
 from .extract import (
     MAX_FRAGMENT_BYTES,
     Mechanism,
@@ -113,10 +113,10 @@ def _context(
                 "SELECT DISTINCT m.id,m.statement,m.payload_json FROM mechanisms m "
                 "JOIN evidence_proofs e ON e.mechanism_id=m.id JOIN cluster_members c ON c.video_id=e.video_id "
                 "JOIN queue q ON q.video_id=e.video_id "
-                "WHERE c.run_id=? AND c.representative_id=? "
+                "WHERE c.run_id=? AND c.representative_id=? AND e.algorithm=? "
                 "AND e.revision=q.payload_json ->> '$.transcript_sha256' "
                 "AND (q.status IN ('extracted','done') OR q.video_id=?) ORDER BY m.id",
-                (run_id, representative, claim.video_id),
+                (run_id, representative, PROOF_VERSION, claim.video_id),
             )
         ]
         if len(canonical_json(result).encode()) > 60_000:
@@ -134,6 +134,7 @@ def _record_decision(
     revision: str,
     version: str,
     fragment: tuple[Cue, ...],
+    cues: list[Cue],
     known: dict[str, str],
     decision: Decision,
 ) -> tuple[str, str | None]:
@@ -142,13 +143,13 @@ def _record_decision(
     if isinstance(decision, NewMechanism):
         statement = decision.mechanism.structure.casefold()
         if statement not in known.values() and save_mechanism(
-            queue, claim, revision, decision.mechanism, fragment, version
+            queue, claim, revision, decision.mechanism, fragment, cues, version
         ):
             return "new_mechanism", None
         return "unresolved", None
     if decision.mechanism_id not in known:
         return "unresolved", None
-    quote = verify_quote(decision.quote.text, decision.quote.timestamp, fragment)
+    quote = verify_fragment_quote(decision.quote.text, decision.quote.timestamp, fragment, cues)
     if quote is None or not supports_numeric_details(decision.context, [quote]):
         return "unresolved", decision.mechanism_id
     save_quote(queue, decision.mechanism_id, claim.video_id, revision, quote)
@@ -242,7 +243,7 @@ def delta_step(
             if delta is not None:
                 for order, decision in enumerate(delta.decisions):
                     kind, target = _record_decision(
-                        queue, claim, revision, version, fragment, known, decision
+                        queue, claim, revision, version, fragment, cues, known, decision
                     )
                     queue.connection.execute(
                         "INSERT INTO delta_decisions VALUES (?,?,?,?,?,?,?)",

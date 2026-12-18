@@ -119,3 +119,27 @@ def test_one_source_transfers_never_invented_and_rejected_card_remains_in_catalo
             == "no_material"
         )
         assert db.connection.execute("SELECT count(*) FROM mechanisms").fetchone()[0] == 1
+
+
+def test_counterexample_alone_is_not_a_supporting_source(tmp_path, monkeypatch):
+    with SQLiteStore(tmp_path / "queue.sqlite3") as db:
+        _facts(db, monkeypatch, ("finance",))
+        with db.connection:
+            db.connection.execute(
+                "INSERT INTO evidence_context SELECT mechanism_id,video_id,revision,first_cue,"
+                "quote,'counterexample','Contradicts the claim' FROM evidence_proofs"
+            )
+        assert freeze_digest(db, _profile("finance"), "UTC", now=START).status == "no_material"
+
+
+def test_older_proofs_stay_in_history_but_out_of_fresh_results(tmp_path, monkeypatch):
+    from knowledge_factory.future.research import search_corpus
+
+    path = tmp_path / "queue.sqlite3"
+    with SQLiteStore(path) as db:
+        _facts(db, monkeypatch, ("finance",))
+        with db.connection:
+            db.connection.execute("UPDATE evidence_proofs SET algorithm='cue-quote-v1'")
+        assert freeze_digest(db, _profile("finance"), "UTC", now=START).status == "no_material"
+        assert not search_corpus(path, "feedback")
+        assert db.connection.execute("SELECT count(*) FROM evidence_proofs").fetchone()[0] == 1
