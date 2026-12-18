@@ -23,7 +23,7 @@ from .evidence import ALGORITHM, Cue, VerifiedQuote, supports_numeric_details, v
 from .quick import Domain
 
 if TYPE_CHECKING:
-    from ..core.llm import LlmClient
+    from ..core.llm import ManagedChat
     from ..core.sqlite_store import Claim, SQLiteStore
 
 EXTRACT_VERSION = "mechanisms-v1"
@@ -198,7 +198,7 @@ def save_mechanism(
 
 def managed_fragment_chat(
     ledger: OperationLedger,
-    client: LlmClient,
+    client: ManagedChat,
     tariff: Tariff,
     *,
     key: str,
@@ -230,7 +230,7 @@ def managed_fragment_chat(
 def extract_step(
     queue: SQLiteStore,
     ledger: OperationLedger,
-    client: LlmClient,
+    client: ManagedChat,
     claim: Claim,
     tariff: Tariff,
     *,

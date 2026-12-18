@@ -269,6 +269,16 @@ _SCHEMA_V11 = (
     )
     """,
 )
+_SCHEMA_V12 = (
+    """
+    CREATE TABLE worker_scans (
+        local_date TEXT PRIMARY KEY,
+        attempts INTEGER NOT NULL,
+        completed INTEGER NOT NULL CHECK(completed IN (0,1)),
+        retry_at REAL NOT NULL
+    )
+    """,
+)
 _MIGRATIONS = {
     1: _SCHEMA_V2,
     2: OPERATIONS_SCHEMA,
@@ -280,8 +290,9 @@ _MIGRATIONS = {
     8: _SCHEMA_V9,
     9: _SCHEMA_V10,
     10: _SCHEMA_V11,
+    11: _SCHEMA_V12,
 }
-_SCHEMA_VERSION = 11
+_SCHEMA_VERSION = 12
 _NEXT = {
     "pending": "fetched",
     "fetched": "quick_done",

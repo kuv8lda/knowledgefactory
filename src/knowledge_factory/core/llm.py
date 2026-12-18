@@ -10,7 +10,7 @@ import time
 from contextlib import suppress
 from decimal import Decimal
 from email.utils import parsedate_to_datetime
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Protocol
 
 import httpx
 from openai import (
@@ -22,10 +22,11 @@ from openai import (
     RateLimitError,
 )
 
-from .batch import BatchWorker
+from .batch import BatchItem, BatchWorker
 from .config import AppSettings, get_settings
 from .operations import (
     BudgetBlockedError,
+    OperationBlockedError,
     OperationLedger,
     OperationRequest,
     ProviderRejectionError,
@@ -40,6 +41,43 @@ if TYPE_CHECKING:
     from .sqlite_store import SQLiteStore
 
 logger = logging.getLogger(__name__)
+
+
+class ManagedChat(Protocol):
+    def managed_chat(
+        self, ledger: OperationLedger, request: OperationRequest, params: dict[str, Any]
+    ) -> Receipt: ...
+
+
+class BatchChat:
+    """Adapt one durable asynchronous item to the existing fragment interface."""
+
+    def __init__(self, worker: BatchWorker) -> None:
+        self.worker = worker
+
+    def managed_chat(
+        self, ledger: OperationLedger, request: OperationRequest, params: dict[str, Any]
+    ) -> Receipt:
+        if (
+            request.request_hash != request_fingerprint(["chat", params])
+            or params.get("model") != request.tariff.model
+        ):
+            raise BudgetBlockedError("batch fragment differs from the reserved request")
+        key = request_fingerprint([request.key, request.request_hash])
+        body = {field: value for field, value in params.items() if field != "model"}
+        self.worker.submit(
+            key,
+            "/v1/chat/completions",
+            [BatchItem("fragment", body)],
+            request.tariff,
+            archive=request.archive,
+        )
+        state = self.worker.poll_page(key)
+        if state == "read":
+            self.worker.reconcile_known(key, allow_pending_cost=True)
+        elif state != "settled":
+            raise OperationBlockedError("batch fragment is still in progress")
+        return self.worker.completed_item(key, "fragment")
 
 
 class LlmClient:
@@ -178,7 +216,6 @@ class LlmClient:
 
         max_retries = max(0, int(self.settings.llm.max_retries))
         backoff = float(self.settings.llm.retry_backoff_s)
-        last_exc: Exception | None = None
 
         models = [self.settings.llm.chat_model, *self.settings.llm.fallback_models]
         for model_index, model in enumerate(models):
@@ -207,7 +244,6 @@ class LlmClient:
                     elif hasattr(msg, "reasoning") and msg.reasoning:
                         content = msg.reasoning
                     content = strip_reasoning(content or "")
-                    logger.debug("LLM ответ (2000 симв): %r", content[:2000])
                     if not content:
                         raise RuntimeError("Empty response from LLM")
                     return content
@@ -227,28 +263,28 @@ class LlmClient:
                         attempt + 1,
                         max_retries + 1,
                         wait,
-                        e,
+                        type(e).__name__,
                     )
                     if attempt < max_retries:
                         time.sleep(wait)
-                    last_exc = e
                 except (APITimeoutError, InternalServerError, APIError) as e:
                     wait = backoff * (2**attempt)
                     if attempt == max_retries:
                         logger.error(
-                            "LLM ошибка (попытка %s/%s): %s", attempt + 1, max_retries + 1, e
+                            "LLM ошибка (попытка %s/%s): %s",
+                            attempt + 1,
+                            max_retries + 1,
+                            type(e).__name__,
                         )
-                        last_exc = e
                         break
                     logger.warning(
                         "LLM ошибка (попытка %s/%s). Ждём %.1fs: %s",
                         attempt + 1,
                         max_retries + 1,
                         wait,
-                        e,
+                        type(e).__name__,
                     )
                     time.sleep(wait)
-                    last_exc = e
                 except Exception as e:
                     wait = backoff * (2**attempt)
                     if attempt == max_retries:
@@ -256,21 +292,19 @@ class LlmClient:
                             "Неожиданная ошибка LLM (попытка %s/%s): %s",
                             attempt + 1,
                             max_retries + 1,
-                            e,
+                            type(e).__name__,
                         )
-                        last_exc = e
                         break
                     logger.warning(
                         "Неожиданная ошибка LLM (попытка %s/%s). Ждём %.1fs: %s",
                         attempt + 1,
                         max_retries + 1,
                         wait,
-                        e,
+                        type(e).__name__,
                     )
                     time.sleep(wait)
-                    last_exc = e
 
-        raise RuntimeError(f"LLM не дал ответа после {max_retries + 1} попыток.") from last_exc
+        raise RuntimeError(f"LLM не дал ответа после {max_retries + 1} попыток.") from None
 
 
 __all__ = ["LlmClient"]

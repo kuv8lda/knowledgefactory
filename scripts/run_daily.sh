@@ -15,11 +15,11 @@ export KNOWLEDGE_FACTORY_HOME="${KNOWLEDGE_FACTORY_HOME:-${PROJECT_DIR}}"
 
 if command -v uv >/dev/null 2>&1; then
   cd "${PROJECT_DIR}"
-  cmd=(uv run kf run "$@")
+  cmd=(uv run kf run --legacy "$@")
 elif [ -f "${PROJECT_DIR}/.venv/bin/python" ]; then
-  cmd=("${PROJECT_DIR}/.venv/bin/python" -m knowledge_factory run "$@")
+  cmd=("${PROJECT_DIR}/.venv/bin/python" -m knowledge_factory run --legacy "$@")
 else
-  cmd=(python3 -m knowledge_factory run "$@")
+  cmd=(python3 -m knowledge_factory run --legacy "$@")
 fi
 
 cd "${PROJECT_DIR}"

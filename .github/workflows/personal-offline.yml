@@ -1,0 +1,22 @@
+name: Personal offline acceptance
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      KF_TEST_IMAGE: kf-personal-1:ci
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - name: Check tracked snapshot
+        run: python3 scripts/check_snapshot.py
+      - name: Build locked test image
+        run: docker build -f docker/test/Dockerfile -t "$KF_TEST_IMAGE" .
+      - name: Run offline acceptance
+        run: bash scripts/check_offline.sh

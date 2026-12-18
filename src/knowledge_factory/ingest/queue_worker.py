@@ -15,13 +15,14 @@ if TYPE_CHECKING:
     from ..core.config import AppSettings
 
 
-def collect_queue_sources(settings: AppSettings, queue: SQLiteStore, window: int | None) -> None:
+def collect_queue_sources(settings: AppSettings, queue: SQLiteStore, window: int | None) -> bool:
     from .manifest import channel_fingerprint, scan_channel_inventory
     from .youtube import iter_manual_videos
 
     for candidate in iter_manual_videos(settings):
         queue.enqueue(candidate.video_id, channel=candidate.source_channel)
     channels = settings.load_sources_yaml().youtube_channels
+    healthy = True
     for channel in channels[: settings.processing.max_channels_per_run]:
         with scan_channel_inventory(
             channel, queue.path.parent / "channel-scans", window_size=window
@@ -41,6 +42,8 @@ def collect_queue_sources(settings: AppSettings, queue: SQLiteStore, window: int
                     queue.enqueue(video_id, channel=channel)
             if scan.error:
                 print("[SCAN incomplete] inventory returned an error", file=sys.stderr)
+                healthy = False
+    return healthy
 
 
 def fetch_queue_step(

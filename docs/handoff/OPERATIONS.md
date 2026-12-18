@@ -49,3 +49,26 @@ A16–A18 открыты, сохраняй экспорт только с тес
 даже при частичном файле. Переполнение журнала и давление на диск проверяй на
 отдельном томе. Реальная эксплуатация и автоматическая публикация в этой
 среде разработки не запускались.
+
+## Конфигурация Personal
+
+`config.local/personal.json` содержит `timezone`, `collect`, лимиты
+`archive_budget_usd`, `monthly_budget_usd`, `daily_reserve_usd` и `prices`.
+Каждая цена задаёт `model`, `tariff_version`, `input_usd`, `output_usd`
+и `units_per_price`. Ключи стадий `quick`, `embedding`, `extract`, `delta`,
+`tts`. Валюта USD. Для посимвольной цены TTS установи соответствующий
+делитель единиц. Проверь подтверждённый тариф каждой роли перед пилотом.
+`processing_budget` выбирает `archive` или `monthly`; резерв ежедневного выпуска
+защищён в календарном бюджете. `fragment_transport` принимает `sync` или `batch`.
+В режиме Batch один пакет находится в полёте, отсутствующую квитанцию сверяют
+вручную с отпечатком отправленного пакета и оригинальным ID задания.
+
+Без файла настроек сбор и доставка выключены. Для доставки требуются
+`delivery`, `tts_voice`, `telegraph_token`, настроенный Telegram Audio-чат
+и ключ OpenRouter. `config.local/attention.json` содержит `updated_on` и
+массив `goals`. Для каждой цели заданы `domain`, `goal` и необязательные `tags`.
+Значения ключей и содержимое профиля остаются в приватном окружении.
+
+Запуск `bash scripts/check_offline.sh` требует заранее собранный образ
+`KF_TEST_IMAGE`. Workflow Personal offline acceptance запускается вручную.
+Контейнер пройдёт приёмку только при действующих CPU, RAM, swap и сети none.

@@ -35,7 +35,7 @@ from .extract import (
 )
 
 if TYPE_CHECKING:
-    from ..core.llm import LlmClient
+    from ..core.llm import ManagedChat
     from ..core.sqlite_store import Claim, SQLiteStore
 
 DELTA_VERSION = "delta-v1"
@@ -170,7 +170,7 @@ def _record_decision(
 def delta_step(
     queue: SQLiteStore,
     ledger: OperationLedger,
-    client: LlmClient,
+    client: ManagedChat,
     claim: Claim,
     tariff: Tariff,
     run_id: str,

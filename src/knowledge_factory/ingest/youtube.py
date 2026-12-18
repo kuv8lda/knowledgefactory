@@ -102,10 +102,10 @@ def _run_yt_dlp(args: list[str], settings: AppSettings, timeout: int = 120) -> t
         p = subprocess.run(cmd, capture_output=True, text=True, env=env, timeout=timeout)
         return p.returncode, p.stdout, p.stderr
     except subprocess.TimeoutExpired:
-        logger.error("yt-dlp timeout %ss для: %s", timeout, " ".join(args)[:200])
+        logger.error("yt-dlp timed out after %ss", timeout)
         return 124, "", "timeout"
     except Exception as e:
-        logger.error("yt-dlp subprocess error: %s", e)
+        logger.error("yt-dlp subprocess error: %s", type(e).__name__)
         return 1, "", str(e)
 
 
@@ -194,13 +194,13 @@ def _coerce_published_at(raw: Any) -> datetime | None:
 def get_video_metadata(url: str, settings: AppSettings | None = None) -> VideoMetadata | None:
     settings = settings or get_settings()
     video_id = extract_video_id(url)
-    rc, out, err = run_yt_dlp_retries(
+    rc, out, _err = run_yt_dlp_retries(
         ["--dump-json", "--skip-download", "--no-playlist", url],
         settings,
         timeout=120,
     )
     if rc != 0:
-        logger.warning("Не удалось получить метаданные для %s: %s", url, err[:200])
+        logger.warning("yt-dlp metadata unavailable (exit %s)", rc)
         return None
     first = (out or "").splitlines()[:1]
     if not first:
