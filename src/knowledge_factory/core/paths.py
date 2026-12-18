@@ -9,7 +9,7 @@ from pathlib import Path
 DEFAULT_HOME_ENV = "KNOWLEDGE_FACTORY_HOME"
 
 
-def get_home() -> Path:
+def get_home(*, create: bool = True) -> Path:
     """Корень приложения.
 
     Приоритет:
@@ -19,7 +19,8 @@ def get_home() -> Path:
     env_val = os.getenv(DEFAULT_HOME_ENV, "").strip()
     if env_val:
         home = Path(env_val).expanduser().resolve()
-        home.mkdir(parents=True, exist_ok=True)
+        if create:
+            home.mkdir(parents=True, exist_ok=True)
         return home
 
     home = Path(__file__).resolve().parents[3]

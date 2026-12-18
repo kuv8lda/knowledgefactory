@@ -58,3 +58,16 @@ config.local/*
 
 # claude
 .claude/
+
+# Machine-local tooling and transient SQLite files
+.rtt/
+.rtt-cache/
+.config/yt-dlp/
+/--cookies
+cookies.txt
+*.sqlite-wal
+*.sqlite-shm
+*.sqlite3-wal
+*.sqlite3-shm
+*.db-wal
+*.db-shm

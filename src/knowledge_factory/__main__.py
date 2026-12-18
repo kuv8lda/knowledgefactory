@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import sqlite3
 import sys
 from datetime import UTC
 from pathlib import Path
@@ -104,12 +105,20 @@ def _cmd_queue_status(args: argparse.Namespace) -> int:
     """Show durable SQLite queue health without exposing transcript payloads."""
     from .core.sqlite_store import SQLiteStore
 
-    db = Path(args.database) if args.database else _paths.state_dir() / "queue.sqlite3"
-    if not db.exists():
+    db = (
+        Path(args.database).expanduser()
+        if args.database
+        else _paths.get_home(create=False) / "data" / "state" / "queue.sqlite3"
+    )
+    if not db.is_file():
         print(f"queue database not found: {db}", file=sys.stderr)
         return 2
-    with SQLiteStore(db) as queue:
-        summary = queue.status_summary()
+    try:
+        with SQLiteStore(db, read_only=True) as queue:
+            summary = queue.status_summary()
+    except (sqlite3.Error, ValueError, OSError):
+        print("queue database unreadable or incompatible", file=sys.stderr)
+        return 2
     if args.json:
         print(json.dumps(summary, ensure_ascii=False, indent=2, sort_keys=True))
         return 0
@@ -749,10 +758,11 @@ def _build_parser() -> argparse.ArgumentParser:
 
 
 def main(argv: list[str] | None = None) -> int:
-    _paths.ensure_all_dirs()
     parser = _build_parser()
     args = parser.parse_args(argv)
     try:
+        if args.func is not _cmd_queue_status:
+            _paths.ensure_all_dirs()
         rc = args.func(args)
         return int(rc) if isinstance(rc, int) else 0
     except KeyboardInterrupt:

@@ -369,12 +369,12 @@ def test_status_summary_reports_health_without_payloads(tmp_path: Path) -> None:
         db.enqueue("lmnopqrstuv")
         claim = db.claim("worker", now=100, lease_seconds=20)
         assert claim is not None
-        db.retry(claim, "temporary provider failure", now=101, delay_seconds=60, max_retries=3)
+        db.retry(claim, "temporary provider failure", now=101, error_class="timeout")
         summary = db.status_summary(now=110)
 
     assert summary["total"] == 2
     assert summary["by_status"] == {"pending": 2}
     assert summary["retries"] == 1
     assert summary["active_leases"] == 0
-    assert summary["errors"][0]["error"] == "temporary provider failure"
+    assert summary["errors"][0]["error"] == "timeout"
     assert "payload" not in summary["errors"][0]

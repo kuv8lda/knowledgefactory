@@ -76,6 +76,13 @@ _NEXT = {
     "fetched_full": "extracted",
     "extracted": "done",
 }
+_SAFE_ERROR_CATEGORIES = frozenset(
+    {"auth_failed", "http_403", "http_429", "no_subtitles", "parse_error", "timeout", "unknown"}
+)
+
+
+def _safe_error_category(error: str) -> str:
+    return error if error in _SAFE_ERROR_CATEGORIES else "[redacted]"
 
 
 @dataclass(frozen=True)
@@ -94,8 +101,9 @@ class LostLeaseError(RuntimeError):
 class SQLiteStore:
     """Open explicitly; never hold a transaction across external calls."""
 
-    def __init__(self, path: Path) -> None:
+    def __init__(self, path: Path, *, read_only: bool = False) -> None:
         self.path = path
+        self.read_only = read_only
         self._connection: sqlite3.Connection | None = None
 
     @property
@@ -107,11 +115,24 @@ class SQLiteStore:
     def __enter__(self) -> Self:
         if self._connection is not None:
             raise RuntimeError("store is already open")
-        self.path.parent.mkdir(parents=True, exist_ok=True)
-        self._connection = sqlite3.connect(self.path, timeout=5)
+        if self.read_only:
+            self._connection = sqlite3.connect(
+                self.path.resolve().as_uri() + "?mode=ro", timeout=5, uri=True
+            )
+        else:
+            self.path.parent.mkdir(parents=True, exist_ok=True)
+            self._connection = sqlite3.connect(self.path, timeout=5)
         self.connection.row_factory = sqlite3.Row
         try:
             version = self.connection.execute("PRAGMA user_version").fetchone()[0]
+            if self.read_only:
+                table = self.connection.execute(
+                    "SELECT 1 FROM sqlite_schema WHERE name='queue' AND type='table'"
+                ).fetchone()
+                if version != 1 or table is None:
+                    raise ValueError("unsupported queue schema")
+                self.connection.execute("BEGIN")
+                return self
             if version not in (0, 1):
                 raise ValueError(f"unsupported SQLite schema version: {version}")
             self.connection.execute("PRAGMA foreign_keys=ON")
@@ -229,7 +250,7 @@ class SQLiteStore:
             {
                 "video_id": str(row["video_id"]),
                 "status": str(row["status"]),
-                "error": str(row["last_error"]),
+                "error": _safe_error_category(str(row["last_error"])),
             }
             for row in self.connection.execute(
                 "SELECT video_id, status, last_error FROM queue "
@@ -408,9 +429,16 @@ class SQLiteStore:
             status = "failed" if retries >= max_retries else claim.status
             payload = json.loads(row["payload_json"])
             if error_class is not None:
-                payload["error_class"] = error_class
+                payload["error_class"] = _safe_error_category(error_class)
             self.connection.execute(
                 "UPDATE queue SET status=?,retries=?,next_attempt_at=?,last_error=?,payload_json=?,"
                 "lease_owner=NULL,lease_until=NULL WHERE video_id=?",
-                (status, retries, now + delay_seconds, error, json.dumps(payload), claim.video_id),
+                (
+                    status,
+                    retries,
+                    now + delay_seconds,
+                    _safe_error_category(error_class or error),
+                    json.dumps(payload),
+                    claim.video_id,
+                ),
             )

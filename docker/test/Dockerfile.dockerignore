@@ -1,0 +1,14 @@
+**
+!pyproject.toml
+!uv.lock
+!README.md
+!src/
+!src/**
+!config/
+!config/**
+!tests/
+!tests/**
+**/__pycache__/
+**/.env*
+**/*.sqlite*
+**/*.db

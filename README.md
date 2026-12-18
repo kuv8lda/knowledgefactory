@@ -241,3 +241,36 @@ uv run pytest tests/unit -q
 Он отправляет тестовое сообщение в канал и пытается удалить его; при ошибке удаления
 проверьте канал вручную. Для dry-run создаётся временный каталог с копией конфигурации,
 рабочий `data/` не изменяется. Ключи и cookies должны находиться в `config.local/`.
+
+## Проверки Personal 1.0 в Docker
+
+Начинай из чистого checkout проверяемого коммита. Образ использует Python 3.13,
+зафиксированные базовые образы и `uv sync --locked --extra dev`. Сборка
+загружает зависимости. Контекст ограничен Dockerfile.dockerignore.
+
+```bash
+KF_TEST_IMAGE="kf-personal-1:$(git rev-parse --short HEAD)"
+docker build -f docker/test/Dockerfile -t "$KF_TEST_IMAGE" .
+docker image inspect "$KF_TEST_IMAGE" --format '{{.Id}}'
+```
+
+При TLS-прокси передай доверенный системный bundle только в BuildKit:
+`docker build --secret id=proxy_ca,src=/etc/ssl/certs/ca-certificates.crt -f docker/test/Dockerfile -t "$KF_TEST_IMAGE" .`
+
+```bash
+run_kf_check() {
+  docker run --rm --pull=never --memory=2g --cpus=1 --memory-swap=6g --network=none \
+    "$KF_TEST_IMAGE" "$@"
+}
+run_kf_check sh -c 'cat /sys/fs/cgroup/cpu.max /sys/fs/cgroup/memory.max /sys/fs/cgroup/memory.swap.max; cat /proc/swaps; ls /sys/class/net'
+run_kf_check python -m pytest -q
+run_kf_check ruff check src tests
+run_kf_check ruff format --check src tests
+run_kf_check mypy src
+```
+
+Для ограниченной приёмки проверь `cpu.max=100000 100000`, `memory.max=2147483648`,
+`memory.swap.max=4294967296`, доступность swap и только loopback. Не передавай
+в контейнер рабочую БД, каталоги пользователя и ключи. Для диагностики очереди
+используй `kf queue-status --database путь` или добавь `--json`. Код `2` означает,
+что файл отсутствует либо база не читается или несовместима.
