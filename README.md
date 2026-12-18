@@ -2,6 +2,10 @@
 
 Пайплайн для сбора, аннотации и публикации знаний из YouTube и RSS.
 
+**Personal 1.0 на VPS** — начните с [инструкции для закрытого стенда](docs/handoff/VPS-STAGING.md)
+и [финального аудита](docs/handoff/VPS-AUDIT.md). Стенд работает без ключей, сети и публикаций.
+Для этого запуска пропустите инструкции для старого режима JSONL.
+
 `kf run` запускает Personal 1.0 через SQLite. Путь включает сбор cues, проверку
 механизмов и цитат, формирование выпуска, TTS и доставку с квитанциями.
 Условия запуска и решение о готовности описаны в передаче проекта.
@@ -28,10 +32,10 @@
 - Python 3.12
 - [uv](https://github.com/astral-sh/uv) (рекомендуется) или `pip + venv`
 - OpenRouter — chat-модель (по умолчанию `google/gemini-2.0-flash-001`)
-- `youtube-transcript-api` + `yt-dlp==2026.08.19` (транскрипты и метаданные)
+- `yt-dlp` из `uv.lock` (транскрипты и метаданные)
 - `pydantic-settings`, `pyyaml`, `rich`
 
-## Установка (локально)
+## Установка JSONL (локально)
 
 ```bash
 cd knowledge_factory
@@ -111,79 +115,9 @@ Cookies протухают раз в 1–2 недели. При ошибке а�
 
 ## Установка на VPS
 
-Характеристики целевой машины: 1 vCPU, 1 GB RAM, 20 GB SSD, Франкфурт.
-Каталог проекта на VPS: `/home/knowledge-factory/projects/knowledge_factory/`.
-
-Требования **к хосту**:
-
-```bash
-# 1. Базовые пакеты
-sudo apt update && sudo apt install -y python3.12 python3.12-venv unzip rsync
-
-# 2. Swap 2 GB
-sudo fallocate -l 2G /swapfile && sudo chmod 600 /swapfile \
-  && sudo mkswap /swapfile && sudo swapon /swapfile \
-  && echo '/swapfile none swap sw 0 0' | sudo tee -a /etc/fstab
-
-# 3. Deno (обёртка yt-dlp на VPS)
-curl -fsSL https://deno.land/install.sh | sh
-echo 'export DENO_INSTALL="$HOME/.deno"' >> ~/.bashrc
-echo 'export PATH="$DENO_INSTALL/bin:$PATH"' >> ~/.bashrc
-source ~/.bashrc
-deno --version
-```
-
-На VPS `yt-dlp` работает через deno. Убедись, что `yt-dlp` в PATH указывает на deno-обёртку.
-Ограничения VPS: параллелизм не больше 2–4 потоков (см. `processing.max_workers` в settings.yaml), батчи ≤ 500.
-
-### Вариант А — перенос через GitHub
-
-```bash
-# Локально
-git remote add origin git@github.com:<you>/knowledge_factory.git
-git push -u origin main
-
-# VPS
-cd /home/knowledge-factory/projects
-git clone git@github.com:<you>/knowledge_factory.git
-cd knowledge_factory
-uv sync --no-dev
-cp config.local/.env.example config.local/.env
-$EDITOR config.local/.env
-# Скопируй cookies.txt локально → VPS
-```
-
-### Вариант Б — перенос через rsync (без GitHub)
-
-```bash
-# Локально
-rsync -avz \
-  --exclude '.venv' --exclude '.git' \
-  --exclude 'data' --exclude 'logs' --exclude 'config.local' \
-  --exclude '__pycache__' \
-  ./ \
-  vps:/home/knowledge-factory/projects/knowledge_factory/
-
-# Отдельно — секреты и env
-scp config.local/.env vps:/home/knowledge-factory/projects/knowledge_factory/config.local/
-scp config.local/cookies.txt vps:/home/knowledge-factory/projects/knowledge_factory/config.local/
-
-# VPS
-cd /home/knowledge-factory/projects/knowledge_factory
-uv sync --no-dev
-```
-
-Первый пробный запуск:
-
-```bash
-uv run kf test
-```
-
-Крон для ежедневного прогона (в 06:30 UTC):
-
-```
-30 6 * * * cd /home/knowledge-factory/projects/knowledge_factory && ./scripts/run_daily.sh >> logs/app/cron.log 2>&1
-```
+Следуйте [пошаговой инструкции стенда Personal](docs/handoff/VPS-STAGING.md).
+Не переносите файлы конфигурации старой установки или рабочую очередь. В стенде
+не используется ни cron, ни `knowledge-factory.timer`.
 
 ## Структура проекта
 
@@ -200,15 +134,9 @@ docs/                    legacy_summaries, планы, архитектура
 
 ## Бэкап
 
-Минимальный бэкап: `data/digests/ + data/state/ + config.local/`.
-
-```bash
-./scripts/backup.sh
-# Создаёт ./backups/knowledge_factory-YYYYMMDD-HHMMSS.tar.gz
-# BACKUP_ROOT=./backups по умолчанию.
-```
-
-`backups/` добавлен в `.gitignore`.
+`kf backup` и `scripts/backup.sh` создают проверяемый сжатый снимок SQLite-очереди.
+Исследования, PDI, ключи и аудио остаются вне снимка. См. [проверку
+восстановления очереди и отдельной копии F01](docs/handoff/VPS-STAGING.md).
 
 ## Разработка
 
@@ -234,22 +162,12 @@ uv run pytest tests/unit -q
 Используется CPU-модель tiny int8; при первом запуске она скачивается, а на VPS с
 1 ГБ RAM обработка может работать медленно или не поместиться в память.
 
-### systemd
+### systemd и внешние проверки
 
-Укажите правильные пути и пользователя в `scripts/knowledge-factory.service`,
-скопируйте оба unit-файла в `/etc/systemd/system/`, затем выполните
-`sudo systemctl daemon-reload` и `sudo systemctl enable --now knowledge-factory.timer`.
-Расписание — 06:30 в часовом поясе сервера; журнал доступен через
-`journalctl -u knowledge-factory`. При ошибке запуск повторяется через 300 секунд.
-
-
-## Проверка на VPS
-
-Из корня проекта выполните `scripts/verify_vps.sh`. Скрипт проверяет systemd timer,
-свободное место, OpenRouter, Telegram, yt-dlp с cookies, ffmpeg и `kf test --limit 1`.
-Он отправляет тестовое сообщение в канал и пытается удалить его; при ошибке удаления
-проверьте канал вручную. Для dry-run создаётся временный каталог с копией конфигурации,
-рабочий `data/` не изменяется. Ключи и cookies должны находиться в `config.local/`.
+Парные unit-файлы Personal описаны в [операционной инструкции](docs/handoff/OPERATIONS.md).
+Старые `knowledge-factory.service`, `knowledge-factory.timer` и `scripts/verify_vps.sh`
+относятся к предыдущему режиму. Скрипт обращается к поставщикам и отправляет
+сообщение в Telegram. Для проверки Personal используйте `scripts/check_offline.sh`.
 
 ## Проверки Personal 1.0 в Docker
 

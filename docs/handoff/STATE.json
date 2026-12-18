@@ -5,10 +5,10 @@
   "started_at_utc": "2026-12-18T06:03:16+00:00",
   "deadline_utc": "2026-12-28T06:03:16+00:00",
   "last_verified_code_sha": null,
-  "remote_checkpoint": "6bded4762aefe59089fdd34df51872b5cd68e02b",
+  "remote_checkpoint": "2fbb7cfcbc16b68c6877e66f42fd6f60feb16cf4",
   "active_task": null,
   "next_task": "K13",
-  "next_step": "Повторить ограниченную приёмку на хосте с действующими cgroups и swap. Выполнить 24-часовой прогон на неизменном SHA, проверить systemd и отложенные реальные карточки после отдельного допуска.",
+  "next_step": "Выполнить разделы 1–3 VPS-STAGING.md на изолированной машине после решения владельца. При коде 0 проверить запуск и восстановление F01. До внешних вызовов закрыть ограничения по цене TTS, оповещениям и сверке после восстановления из VPS-AUDIT.md.",
   "external_run_authorized": false,
   "development_api_spend_usd": "0.00",
   "results": [
@@ -245,8 +245,8 @@
       ]
     }
   ],
-  "last_offline_tested_code_sha": "246956edaf14a1a4c3e19689afe26378c8182c9b",
-  "test_image_sha256": "sha256:c082e8a137f46bce474428853b9682939c95720eeec33d1056668dfd6573d696",
+  "last_offline_tested_code_sha": "2fbb7cfcbc16b68c6877e66f42fd6f60feb16cf4",
+  "test_image_sha256": "sha256:fc433adf148d2ac0f7880a71d2b0e6a3dcbe8789ffe2f357012577277cad6a64",
   "release_status": "BLOCKED",
   "readiness_report": "docs/handoff/RELEASE_READINESS.md",
   "future_work": {
@@ -259,5 +259,28 @@
     "offline_tested_code_sha": "6bded4762aefe59089fdd34df51872b5cd68e02b",
     "test_command": "docker run --rm --pull=never --memory=2g --cpus=1 --memory-swap=6g --network=none with src/tests mounts, pytest -q, Ruff and mypy",
     "result": "250 passed. Ruff check and format passed. mypy passed. Docker CgroupDriver=none."
+  },
+  "vps_audit": {
+    "reviewed_base": "8d74ef385ffcb061edc7938f7f7a239102b29b6d",
+    "diagnostics_and_limits": "115de8ebeea291f465bc833755d9443f141900af",
+    "evidence_and_digest": "c1263595c2aa1be8564c58869d03be96c2feb7c7",
+    "code_sha": "2fbb7cfcbc16b68c6877e66f42fd6f60feb16cf4",
+    "report": "docs/handoff/VPS-AUDIT.md",
+    "guide": "docs/handoff/VPS-STAGING.md",
+    "staging": "OFFLINE_ONLY_AFTER_HOST_CHECKS",
+    "external_release": "BLOCKED",
+    "tested_at_utc": "2026-12-18T16:31:26+00:00",
+    "environment": "Docker 29.9.2, CPython 3.13.18, x86_64. test_image_sha256 is the Python base. Installed wheel from git archive with hash-checked locked wheels offline in tmpfs. --memory=2g --cpus=1 --memory-swap=6g --network=none. CgroupDriver=none, observed 2 CPUs, 8 GiB, no swap.",
+    "checks": [
+      "Исходная чистая сборка 8d74ef3, 250 тестов, скрипт вернул 1 из-за лимитов. Заполнено хранилище Docker vfs при следующем запуске. Финальный образ целиком не пересобран.",
+      "На 2fbb7cf python -m pytest -q: 262 passed за 26,91 с. Ruff check, Ruff format (70 файлов), mypy (44 файла), git diff --check и проверка снимка успешны. Панель синтетических цитат TP=10, TN=10, FP=FN=0.",
+      "Установленный CLI под UID 65534. После SIGKILL между источниками обработано 2 из 2, операций провайдеров 0. Копия очереди восстановлена с блокировкой. Отдельная копия research.sqlite3 прочитана из другой директории.",
+      "Исправлены наследование старого лимита, утечка ошибочных настроек, побочные записи диагностики, запуск yt-dlp, потеря отрицания и неоднозначность цитат. Контрпример не служит основным доказательством. Старые доказательства требуют перепроверки."
+    ],
+    "open": [
+      "Штатный Docker на целевом хосте, systemd A16–A18 и 24 часа",
+      "Граница цены голоса, сверка квитанций и откат",
+      "Не менее 20 реальных карточек, оценка владельца и фактическая проверка добровольцами"
+    ]
   }
 }
