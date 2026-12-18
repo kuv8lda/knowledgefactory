@@ -2,7 +2,12 @@
 
 Пайплайн для сбора, аннотации и публикации знаний из YouTube и RSS.
 
-## Что делает
+`kf run` запускает Personal 1.0 через SQLite. Путь включает сбор cues, проверку
+механизмов и цитат, формирование выпуска, TTS и доставку с квитанциями.
+Условия запуска и решение о готовности описаны в передаче проекта.
+[Эксплуатация](docs/handoff/OPERATIONS.md) · [Приёмка](docs/handoff/RELEASE_READINESS.md)
+
+## Режим JSONL через `kf run --legacy`
 
 1. **Ingest.** Скачивает метаданные и транскрипты:
    - с YouTube-каналов из `config/sources.yaml`;
@@ -68,7 +73,8 @@ Cookies протухают раз в 1–2 недели. При ошибке а�
 
 | Команда | Что делает |
 |---|---|
-| `kf run`             | Основной пайплайн: ingest → tag → publish        |
+| `kf run`             | Personal 1.0 через SQLite |
+| `kf run --legacy`    | Прежний путь JSONL с аннотациями |
 | `kf test`            | Dry-run: ingest 10 видео, tag, вывод в stdout, БЕЗ записи data/digests/ |
 | `kf missing`         | Экспорт data/state/no_subtitles.jsonl → no_subtitles.txt |
 | `kf import <file>`   | Импорт JSONL транскриптов `{url, transcript}`     |
@@ -245,8 +251,9 @@ uv run pytest tests/unit -q
 ## Проверки Personal 1.0 в Docker
 
 Начинай из чистого checkout проверяемого коммита. Образ использует Python 3.13,
-зафиксированные базовые образы и `uv sync --locked --extra dev`. Сборка
-загружает зависимости. Контекст ограничен Dockerfile.dockerignore.
+зафиксированные базовые образы и `uv.lock` для приложения, тестовых
+инструментов и сборочного backend. Сборка загружает зависимости, затем
+устанавливает wheel офлайн. Контекст ограничен Dockerfile.dockerignore.
 
 ```bash
 KF_TEST_IMAGE="kf-personal-1:$(git rev-parse --short HEAD)"
@@ -279,3 +286,8 @@ run_kf_check mypy src
 канала (по умолчанию 30). Переопредели окно параметром `--scan-window N` или
 запусти полную инвентаризацию через `--full-inventory`. Повторный запуск берёт
 ожидающие SQLite-задания. Подтверждённое отсутствие субтитров видно в `queue-status`.
+
+`kf doctor` показывает доступность локальной конфигурации и фактические
+параметры cgroup. `kf run` запускает SQLite. `kf run --service` повторяет
+конечные проходы. `kf run --legacy` оставляет явный путь отката к JSONL.
+Службы, резервирование и восстановление описаны в `docs/handoff/OPERATIONS.md`.

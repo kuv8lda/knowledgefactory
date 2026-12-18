@@ -347,7 +347,9 @@ class BatchWorker:
             )
         }
 
-    def reconcile_known(self, key: str, *, byok_invoice: Decimal | None = None) -> None:
+    def reconcile_known(
+        self, key: str, *, byok_invoice: Decimal | None = None, allow_pending_cost: bool = False
+    ) -> None:
         """Find the exact provider ID in the metadata-only listing."""
         batch = self._batch(key)
         if batch["state"] not in ("read", "settled"):
@@ -361,7 +363,12 @@ class BatchWorker:
                 raise OperationBlockedError("batch billing metadata is unavailable")
             for entry in data:
                 if isinstance(entry, dict) and entry.get("id") == batch["provider_id"]:
-                    self.settle(key, entry, byok_invoice=byok_invoice)
+                    self.settle(
+                        key,
+                        entry,
+                        byok_invoice=byok_invoice,
+                        allow_pending_cost=allow_pending_cost,
+                    )
                     return
             cursor = payload.get("last_id")
             if not payload.get("has_more") or not isinstance(cursor, str) or cursor in seen:
@@ -371,7 +378,12 @@ class BatchWorker:
         raise OperationBlockedError("batch billing metadata was not located")
 
     def settle(
-        self, key: str, metadata: dict[str, Any], *, byok_invoice: Decimal | None = None
+        self,
+        key: str,
+        metadata: dict[str, Any],
+        *,
+        byok_invoice: Decimal | None = None,
+        allow_pending_cost: bool = False,
     ) -> None:
         """Use confirmed batch metadata and, for BYOK, the upstream invoice amount."""
         batch = self._batch(key)
@@ -390,17 +402,33 @@ class BatchWorker:
             or type(usage.get("is_byok")) is not bool
         ):
             raise OperationBlockedError("batch settlement has no confirmed usage")
-        fee = usd_nanos(Decimal(str(usage["cost"])))
+        broker_fee = usd_nanos(Decimal(str(usage["cost"])))
+        fee: int | None = broker_fee
         if usage["is_byok"]:
             if byok_invoice is None:
-                raise OperationBlockedError("upstream BYOK invoice is required")
-            fee += usd_nanos(byok_invoice)
+                if not allow_pending_cost:
+                    raise OperationBlockedError("upstream BYOK invoice is required")
+                fee = None
+            else:
+                fee = broker_fee + usd_nanos(byok_invoice)
         self.ledger.settle(
             f"batch:{key}",
             Receipt(f"openrouter-batch:{batch['provider_id']}", fee, {"byok": usage["is_byok"]}),
         )
         with self.connection:
             self.connection.execute("UPDATE batches SET state='settled' WHERE batch_key=?", (key,))
+
+    def completed_item(self, key: str, custom_id: str) -> Receipt:
+        batch = self._batch(key)
+        if batch["state"] != "settled":
+            raise OperationBlockedError("batch is awaiting completion")
+        entry = self.results(key).get(custom_id, {})
+        if "response" not in entry:
+            raise OperationBlockedError("batch item was not successfully executed")
+        saved = self.ledger.claim_send(f"batch:{key}")
+        if saved is None:
+            raise OperationBlockedError("batch receipt is unavailable")
+        return Receipt(saved.id, saved.actual_nanos, entry["response"])
 
 
 def _delay(value: str | None, *, default: float) -> float:

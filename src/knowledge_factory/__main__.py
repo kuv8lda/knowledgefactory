@@ -69,9 +69,9 @@ def _cmd_status(args: argparse.Namespace) -> int:
     src = get_settings().load_sources_yaml()
     manual_count = len(get_settings().load_manual_urls())
 
-    _, console, Table = _rich()
-    if console is not None and Table is not None:
-        t = Table(title="Knowledge Factory status")
+    _, console, table_class = _rich()
+    if console is not None and table_class is not None:
+        t = table_class(title="Knowledge Factory status")
         t.add_column("Метрика", style="bold")
         t.add_column("Значение", justify="right")
         t.add_row("Каналов в sources.yaml", str(len(src.youtube_channels or [])))
@@ -147,9 +147,9 @@ def _cmd_config(args: argparse.Namespace) -> int:
 
     s = get_settings()
     model = s.model_dump(mode="json")
-    # Маскируем секреты
-    if "openrouter_api_key" in model:
-        model["openrouter_api_key"] = "***" if s.openrouter_api_key else None
+    for key in ("openrouter_api_key", "telegram_bot_token", "http_proxy", "https_proxy"):
+        model[key] = "***" if model[key] else None
+    model["telegram"]["bot_token"] = "***" if s.telegram.bot_token else None
     try:
         import yaml
 
@@ -584,23 +584,42 @@ def _run_pipeline_full(settings: AppSettings, *, dry_run: bool, limit: int | Non
 
 def _cmd_run(args: argparse.Namespace) -> int:
     from .core.config import get_settings
+    from .pipeline.worker import exclusive_worker, run_personal
 
     settings = get_settings()
     _setup_logger_if_needed(settings)
     limit = getattr(args, "limit", None)
+    if args.legacy:
+        from .core.sqlite_store import SQLiteStore
+
+        with exclusive_worker(_paths.state_dir() / "factory.lock"):
+            database = _paths.state_dir() / "queue.sqlite3"
+            if database.is_file():
+                with SQLiteStore(database) as queue:
+                    if queue.connection.execute("SELECT 1 FROM restore_fence LIMIT 1").fetchone():
+                        raise RuntimeError("restore requires external operation reconciliation")
+            return _run_pipeline_full(settings, dry_run=False, limit=limit)
     if getattr(args, "fetch_only", False):
         from .core.sqlite_store import SQLiteStore
 
         window = args.scan_window
         if window is None and not args.full_inventory:
             window = settings.processing.scan_window
-        with SQLiteStore(_paths.state_dir() / "queue.sqlite3") as queue:
+        with (
+            exclusive_worker(_paths.state_dir() / "factory.lock"),
+            SQLiteStore(_paths.state_dir() / "queue.sqlite3") as queue,
+        ):
             for candidate, _, status in _iter_videos_for_run(
                 settings, limit=limit, queue=queue, scan_window=window
             ):
                 print(f"[FETCH {status}] {candidate.video_id}")
         return 0
-    return _run_pipeline_full(settings, dry_run=False, limit=limit)
+    return run_personal(
+        settings,
+        service=args.service,
+        limit=limit,
+        plan_path=Path(args.plan) if args.plan else None,
+    )
 
 
 def _cmd_test(args: argparse.Namespace) -> int:
@@ -627,6 +646,105 @@ def _cmd_wave(args: argparse.Namespace) -> int:
         summary = freeze_wave(queue, args.wave_id, seed=args.seed, size=args.capacity)
     print(json.dumps(asdict(summary), sort_keys=True))
     return 0
+
+
+def _cmd_doctor(args: argparse.Namespace) -> int:
+    from imageio_ffmpeg import get_ffmpeg_exe
+
+    from .pipeline.worker import load_plan
+
+    root = _paths.get_home(create=False)
+    target = Path(args.plan) if args.plan else root / "config.local" / "personal.json"
+    plan = load_plan(target)
+    cgroup = Path("/sys/fs/cgroup")
+    limits = {
+        key: (cgroup / key).read_text().strip() if (cgroup / key).is_file() else None
+        for key in ("cpu.max", "memory.max", "memory.swap.max")
+    }
+    print(
+        json.dumps(
+            {
+                "database_present": (root / "data/state/queue.sqlite3").is_file(),
+                "plan_present": target.is_file(),
+                "profile_present": (root / "config.local/attention.json").is_file(),
+                "ffmpeg_present": Path(get_ffmpeg_exe()).is_file(),
+                "collect_enabled": plan.collect,
+                "delivery_enabled": plan.delivery,
+                "fragment_transport": plan.fragment_transport,
+                "priced_phases": sorted(plan.prices),
+                "cgroup": limits,
+            },
+            sort_keys=True,
+        )
+    )
+    return 0
+
+
+def _cmd_backup(args: argparse.Namespace) -> int:
+    from .ops.backup import create_backup
+
+    source = Path(args.database) if args.database else _paths.state_dir() / "queue.sqlite3"
+    snapshot = create_backup(source, Path(args.destination))
+    print(json.dumps({"sha256": snapshot.sha256, "counts": snapshot.counts}, sort_keys=True))
+    return 0
+
+
+def _cmd_restore(args: argparse.Namespace) -> int:
+    from .ops.backup import restore_backup
+
+    snapshot = restore_backup(Path(args.snapshot), Path(args.destination))
+    print(json.dumps({"sha256": snapshot.sha256, "counts": snapshot.counts}, sort_keys=True))
+    return 0
+
+
+def _cmd_monitor(args: argparse.Namespace) -> int:
+    import os
+    import subprocess
+    import time
+
+    import httpx
+
+    from .ops.monitor import collect_alerts, notify_once
+
+    if args.interval <= 0:
+        raise ValueError("monitor interval must be positive")
+    root = _paths.get_home(create=False)
+    state = root / "data" / "state"
+    token = os.environ.get("TELEGRAM_BOT_TOKEN", "")
+    recipient = os.environ.get("KF_ALERT_CHAT_ID", "")
+    if args.telegram and (not token or not recipient):
+        raise ValueError("alert delivery needs configured Telegram credentials")
+
+    def send(event: str) -> None:
+        print(f"factory alert {event}", flush=True)
+        if args.telegram:
+            response = httpx.post(
+                f"https://api.telegram.org/bot{token}/sendMessage",
+                json={"chat_id": recipient, "text": f"Knowledge Factory alert: {event}"},
+                timeout=15,
+                follow_redirects=False,
+            )
+            response.raise_for_status()
+
+    while True:
+        service_result = None
+        try:
+            state_result = subprocess.run(
+                ["systemctl", "show", "factory-worker.service", "--property=Result", "--value"],
+                capture_output=True,
+                check=False,
+                text=True,
+                timeout=5,
+            )
+            if state_result.returncode == 0:
+                service_result = state_result.stdout.strip()
+        except (OSError, subprocess.TimeoutExpired):
+            pass
+        events = collect_alerts(state / "queue.sqlite3", root, service_result=service_result)
+        notify_once(state / "monitor.sqlite3", events, send)
+        if args.once:
+            return 0
+        time.sleep(args.interval)
 
 
 def _cmd_mark_sent(args: argparse.Namespace) -> int:
@@ -656,7 +774,7 @@ def _build_parser() -> argparse.ArgumentParser:
     sp.add_argument("url")
     sp.set_defaults(func=_cmd_mark_sent)
 
-    sp = sub.add_parser("run", help="Основной пайплайн: ingest → tag → publish")
+    sp = sub.add_parser("run", help="Run the Personal SQLite pipeline")
     sp.add_argument(
         "--limit", type=int, default=None, help="Ограничить количество обрабатываемых видео"
     )
@@ -667,11 +785,15 @@ def _build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="Explicitly scan the complete channel inventory",
     )
-    sp.add_argument(
+    mode = sp.add_mutually_exclusive_group()
+    mode.add_argument(
         "--fetch-only",
         action="store_true",
         help="Persist timed YouTube subtitles in SQLite without LLM or publication",
     )
+    mode.add_argument("--legacy", action="store_true", help="Use the previous JSONL pipeline")
+    mode.add_argument("--service", action="store_true", help="Run regular SQLite cycles")
+    sp.add_argument("--plan", help="Private Personal operation plan")
     sp.set_defaults(func=_cmd_run)
 
     sp = sub.add_parser("test", help="Dry-run: обработать N видео в stdout, БЕЗ записи data/")
@@ -691,6 +813,28 @@ def _build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--seed", required=True)
     sp.add_argument("--capacity", type=int, default=5000)
     sp.set_defaults(func=_cmd_wave)
+
+    sp = sub.add_parser(
+        "doctor", help="Inspect local Personal configuration without provider calls"
+    )
+    sp.add_argument("--plan")
+    sp.set_defaults(func=_cmd_doctor)
+
+    sp = sub.add_parser("backup", help="Create a private SQLite online backup")
+    sp.add_argument("destination")
+    sp.add_argument("--database")
+    sp.set_defaults(func=_cmd_backup)
+
+    sp = sub.add_parser("restore", help="Restore a private backup into a new directory")
+    sp.add_argument("snapshot")
+    sp.add_argument("destination")
+    sp.set_defaults(func=_cmd_restore)
+
+    sp = sub.add_parser("monitor", help="Observe worker health and deduplicate alerts")
+    sp.add_argument("--once", action="store_true")
+    sp.add_argument("--interval", type=float, default=30)
+    sp.add_argument("--telegram", action="store_true")
+    sp.set_defaults(func=_cmd_monitor)
 
     sp = sub.add_parser("config", help="Вывести текущую конфигурацию")
     sp.set_defaults(func=_cmd_config)
@@ -715,7 +859,13 @@ def main(argv: list[str] | None = None) -> int:
     parser = _build_parser()
     args = parser.parse_args(argv)
     try:
-        if args.func is not _cmd_queue_status:
+        if args.func not in (
+            _cmd_queue_status,
+            _cmd_backup,
+            _cmd_restore,
+            _cmd_monitor,
+            _cmd_doctor,
+        ):
             _paths.ensure_all_dirs()
         rc = args.func(args)
         return int(rc) if isinstance(rc, int) else 0

@@ -151,8 +151,148 @@ _SCHEMA_V5 = (
     )
     """,
 )
-_MIGRATIONS = {1: _SCHEMA_V2, 2: OPERATIONS_SCHEMA, 3: _SCHEMA_V4, 4: _SCHEMA_V5, 5: BATCH_SCHEMA}
-_SCHEMA_VERSION = 6
+_SCHEMA_V7 = (
+    """
+    CREATE TABLE extraction_fragments (
+        video_id TEXT NOT NULL REFERENCES queue(video_id),
+        revision TEXT NOT NULL,
+        version TEXT NOT NULL,
+        stage TEXT NOT NULL CHECK(stage IN ('extract','delta')),
+        ordinal INTEGER NOT NULL,
+        status TEXT NOT NULL CHECK(status IN ('saved','failed_raw')),
+        accepted INTEGER NOT NULL,
+        rejected INTEGER NOT NULL,
+        receipt_id TEXT REFERENCES operations(receipt_id),
+        saved_at REAL NOT NULL,
+        PRIMARY KEY(video_id, revision, version, stage, ordinal)
+    )
+    """,
+    """
+    CREATE TABLE evidence_proofs (
+        mechanism_id TEXT NOT NULL,
+        video_id TEXT NOT NULL,
+        revision TEXT NOT NULL,
+        first_cue INTEGER NOT NULL,
+        quote TEXT NOT NULL,
+        last_cue INTEGER NOT NULL CHECK(last_cue >= first_cue),
+        similarity REAL NOT NULL CHECK(similarity BETWEEN 0.85 AND 1.0),
+        algorithm TEXT NOT NULL,
+        checked_at REAL NOT NULL,
+        PRIMARY KEY(mechanism_id, video_id, revision, first_cue, quote),
+        FOREIGN KEY(mechanism_id, video_id, revision, first_cue, quote)
+            REFERENCES evidence(mechanism_id, video_id, transcript_sha256, cue_index, quote),
+        FOREIGN KEY(video_id, revision, last_cue) REFERENCES cues(video_id, transcript_sha256, cue_index)
+    )
+    """,
+)
+_SCHEMA_V8 = (
+    """
+    CREATE TABLE delta_context (
+        video_id TEXT NOT NULL REFERENCES queue(video_id),
+        revision TEXT NOT NULL,
+        version TEXT NOT NULL,
+        ordinal INTEGER NOT NULL,
+        context_json TEXT NOT NULL,
+        PRIMARY KEY(video_id, revision, version, ordinal)
+    )
+    """,
+    """
+    CREATE TABLE delta_decisions (
+        video_id TEXT NOT NULL,
+        revision TEXT NOT NULL,
+        version TEXT NOT NULL,
+        ordinal INTEGER NOT NULL,
+        decision_index INTEGER NOT NULL,
+        kind TEXT NOT NULL CHECK(kind IN ('NO','new_evidence','new_mechanism','unresolved')),
+        mechanism_id TEXT REFERENCES mechanisms(id),
+        PRIMARY KEY(video_id, revision, version, ordinal, decision_index),
+        FOREIGN KEY(video_id, revision, version, ordinal)
+            REFERENCES delta_context(video_id, revision, version, ordinal)
+    )
+    """,
+    """
+    CREATE TABLE evidence_context (
+        mechanism_id TEXT NOT NULL,
+        video_id TEXT NOT NULL,
+        revision TEXT NOT NULL,
+        first_cue INTEGER NOT NULL,
+        quote TEXT NOT NULL,
+        relation TEXT NOT NULL,
+        context TEXT NOT NULL,
+        PRIMARY KEY(mechanism_id, video_id, revision, first_cue, quote, relation),
+        FOREIGN KEY(mechanism_id, video_id, revision, first_cue, quote)
+            REFERENCES evidence_proofs(mechanism_id, video_id, revision, first_cue, quote)
+    )
+    """,
+)
+_SCHEMA_V9 = (
+    """
+    CREATE TABLE daily_digests (
+        issue_id TEXT PRIMARY KEY,
+        local_date TEXT NOT NULL UNIQUE,
+        timezone TEXT NOT NULL,
+        public_json TEXT NOT NULL,
+        script TEXT NOT NULL,
+        weekly_json TEXT
+    )
+    """,
+    "CREATE TABLE attention_alerts (kind TEXT PRIMARY KEY, local_date TEXT NOT NULL)",
+    """
+    CREATE TABLE owner_assessments (
+        mechanism_id TEXT PRIMARY KEY REFERENCES mechanisms(id),
+        judgement TEXT NOT NULL CHECK(judgement IN ('accepted','questionable','rejected','unresolved')),
+        read INTEGER NOT NULL CHECK(read IN (0,1))
+    )
+    """,
+)
+_SCHEMA_V10 = (
+    """
+    CREATE TABLE delivery_jobs (
+        issue_id TEXT PRIMARY KEY REFERENCES daily_digests(issue_id),
+        target_hash TEXT NOT NULL,
+        audio_sha TEXT,
+        audio_seconds REAL CHECK(audio_seconds BETWEEN 300 AND 420),
+        page_url TEXT,
+        message_id INTEGER CHECK(message_id > 0),
+        CHECK(page_url IS NULL OR audio_sha IS NOT NULL),
+        CHECK(message_id IS NULL OR page_url IS NOT NULL)
+    )
+    """,
+)
+_SCHEMA_V11 = (
+    "CREATE TABLE restore_fence (id INTEGER PRIMARY KEY CHECK(id=1), restored_at REAL NOT NULL)",
+    """
+    CREATE TABLE worker_heartbeat (
+        id INTEGER PRIMARY KEY CHECK(id=1),
+        last_seen REAL NOT NULL,
+        last_progress REAL NOT NULL
+    )
+    """,
+)
+_SCHEMA_V12 = (
+    """
+    CREATE TABLE worker_scans (
+        local_date TEXT PRIMARY KEY,
+        attempts INTEGER NOT NULL,
+        completed INTEGER NOT NULL CHECK(completed IN (0,1)),
+        retry_at REAL NOT NULL
+    )
+    """,
+)
+_MIGRATIONS = {
+    1: _SCHEMA_V2,
+    2: OPERATIONS_SCHEMA,
+    3: _SCHEMA_V4,
+    4: _SCHEMA_V5,
+    5: BATCH_SCHEMA,
+    6: _SCHEMA_V7,
+    7: _SCHEMA_V8,
+    8: _SCHEMA_V9,
+    9: _SCHEMA_V10,
+    10: _SCHEMA_V11,
+    11: _SCHEMA_V12,
+}
+_SCHEMA_VERSION = 12
 _NEXT = {
     "pending": "fetched",
     "fetched": "quick_done",
@@ -161,7 +301,16 @@ _NEXT = {
     "extracted": "done",
 }
 _SAFE_ERROR_CATEGORIES = frozenset(
-    {"auth_failed", "http_403", "http_429", "no_subtitles", "parse_error", "timeout", "unknown"}
+    {
+        "auth_failed",
+        "child_killed",
+        "http_403",
+        "http_429",
+        "no_subtitles",
+        "parse_error",
+        "timeout",
+        "unknown",
+    }
 )
 
 
@@ -445,6 +594,12 @@ class SQLiteStore:
         if row is None:
             raise LostLeaseError("step lease expired or superseded")
         return cast(sqlite3.Row, row)
+
+    def require_lease(self, claim: Claim) -> None:
+        """Fence a compound result written in the caller's immediate transaction."""
+        if not self.connection.in_transaction:
+            raise RuntimeError("lease validation requires an active write transaction")
+        self._require_lease(claim, time.time())
 
     def checkpoint(
         self, claim: Claim, status: str, payload: dict[str, Any], *, now: float | None = None

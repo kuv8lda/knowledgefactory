@@ -1,23 +1,13 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-PROJECT_DIR="$(cd "${SCRIPT_DIR}/.." && pwd)"
-PROJECT_HOME="$(basename "${PROJECT_DIR}")"
-BACKUP_ROOT="${BACKUP_ROOT:-${PROJECT_DIR}/backups}"
-STAMP="$(date +%Y%m%d-%H%M%S)"
-OUT="${BACKUP_ROOT}/${PROJECT_HOME}-${STAMP}.tar.gz"
+script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+project_dir="$(cd "${script_dir}/.." && pwd)"
+data_home="${KNOWLEDGE_FACTORY_HOME:-${project_dir}}"
+backup_root="${BACKUP_ROOT:-${data_home}/backups}"
+stamp="$(date -u +%Y%m%dT%H%M%SZ)"
 
-mkdir -p "${BACKUP_ROOT}"
-
-tar -czf "${OUT}" \
-  -C "${PROJECT_DIR}" \
-  "data/digests" \
-  "data/state" \
-  "config.local"
-
-chmod 600 "${OUT}"
-
-echo "Backup created: ${OUT}"
-echo "Size: $(du -h "${OUT}" | cut -f1)"
-echo "Permissions: $(stat -c '%a' "${OUT}")"
+umask 077
+mkdir -p "${backup_root}"
+exec "${KF_BIN:-${project_dir}/.venv/bin/kf}" backup \
+  --database "${data_home}/data/state/queue.sqlite3" "${backup_root}/queue-${stamp}"

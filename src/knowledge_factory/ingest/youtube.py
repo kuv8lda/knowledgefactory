@@ -87,7 +87,7 @@ def _yt_dlp_base_args(settings: AppSettings) -> list[str]:
     sleep_s = getattr(settings.processing, "yt_dlp_sleep_requests_s", 2.0)
     args.extend(["--sleep-requests", str(sleep_s)])
     cookies = settings.cookies.file
-    cookies_path = Path(cookies) if not Path(cookies).is_absolute() else Path(cookies)
+    cookies_path = Path(cookies)
     if not cookies_path.is_absolute():
         cookies_path = _paths.project_root() / cookies_path
     if cookies_path.exists():
@@ -102,10 +102,10 @@ def _run_yt_dlp(args: list[str], settings: AppSettings, timeout: int = 120) -> t
         p = subprocess.run(cmd, capture_output=True, text=True, env=env, timeout=timeout)
         return p.returncode, p.stdout, p.stderr
     except subprocess.TimeoutExpired:
-        logger.error("yt-dlp timeout %ss для: %s", timeout, " ".join(args)[:200])
+        logger.error("yt-dlp timed out after %ss", timeout)
         return 124, "", "timeout"
     except Exception as e:
-        logger.error("yt-dlp subprocess error: %s", e)
+        logger.error("yt-dlp subprocess error: %s", type(e).__name__)
         return 1, "", str(e)
 
 
@@ -153,7 +153,7 @@ def run_yt_dlp_retries(
         env = _proxy_env(settings)
         try:
             p = subprocess.run(cmd, capture_output=True, text=True, env=env, timeout=timeout)
-            if p.returncode == 0:
+            if p.returncode in (0, -9, 137):
                 return p.returncode, p.stdout, p.stderr
             last_rc, last_out, last_err = p.returncode, p.stdout, p.stderr
         except subprocess.TimeoutExpired:
@@ -194,13 +194,13 @@ def _coerce_published_at(raw: Any) -> datetime | None:
 def get_video_metadata(url: str, settings: AppSettings | None = None) -> VideoMetadata | None:
     settings = settings or get_settings()
     video_id = extract_video_id(url)
-    rc, out, err = run_yt_dlp_retries(
+    rc, out, _err = run_yt_dlp_retries(
         ["--dump-json", "--skip-download", "--no-playlist", url],
         settings,
         timeout=120,
     )
     if rc != 0:
-        logger.warning("Не удалось получить метаданные для %s: %s", url, err[:200])
+        logger.warning("yt-dlp metadata unavailable (exit %s)", rc)
         return None
     first = (out or "").splitlines()[:1]
     if not first:
@@ -271,6 +271,8 @@ class SubtitleFetchError(RuntimeError, ValueError):
 
 def classify_subtitle_error(returncode: int, stderr: str) -> str:
     """Classify explicit diagnostics; a nonzero exit alone never proves no subtitles."""
+    if returncode in (-9, 137):
+        return "child_killed"
     message = stderr.lower()
     if returncode == 124 or "timed out" in message or message.strip() == "timeout":
         return "timeout"
@@ -280,7 +282,8 @@ def classify_subtitle_error(returncode: int, stderr: str) -> str:
     if any(text in message for text in ("sign in", "sign-in", "login required", "http error 401")):
         return "auth_failed"
     if returncode == 0 and any(
-        text in message for text in ("no subtitles", "no automatic captions", "no matching subtitles")
+        text in message
+        for text in ("no subtitles", "no automatic captions", "no matching subtitles")
     ):
         return "no_subtitles"
     return "unknown"
@@ -374,7 +377,11 @@ def fetch_cued_transcript(
                 timeout=300,
             )
             classified = classify_subtitle_error(rc, stderr)
-            error_class = classified if rc or classified not in ("unknown", "no_subtitles") else None
+            if classified == "child_killed":
+                raise SubtitleFetchError(classified)
+            error_class = (
+                classified if rc or classified not in ("unknown", "no_subtitles") else None
+            )
             for path in sorted(Path(tmp).glob(f"{video_id}.*")):
                 if path.suffix.lower() not in (".vtt", ".srt"):
                     continue
@@ -573,7 +580,7 @@ def fetch_channel_videos(
             target = f"https://www.youtube.com{target}"
         else:
             target = f"https://www.youtube.com/c/{target}"
-    rc, out, err = run_yt_dlp_retries(
+    _rc, out, err = run_yt_dlp_retries(
         [
             "--flat-playlist",
             "--print",
