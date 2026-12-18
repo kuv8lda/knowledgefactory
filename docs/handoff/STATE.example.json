@@ -1,0 +1,144 @@
+{
+  "format": 1,
+  "base_sha": "5af4d48a76815640f055b3bfbd296928fa162b86",
+  "work_branch": null,
+  "started_at_utc": null,
+  "deadline_utc": null,
+  "last_verified_code_sha": null,
+  "remote_checkpoint": null,
+  "active_task": null,
+  "next_task": "K01",
+  "next_step": "Сверить ветку PR #1, проверить безопасную конфигурацию и воспроизводимость образа.",
+  "external_run_authorized": false,
+  "development_api_spend_usd": "0.00",
+  "results": [
+    {
+      "id": "K01",
+      "issue": 3,
+      "status": "TODO",
+      "code_sha": null,
+      "checks": [],
+      "blockers": []
+    },
+    {
+      "id": "K02",
+      "issue": 4,
+      "status": "TODO",
+      "code_sha": null,
+      "checks": [],
+      "blockers": []
+    },
+    {
+      "id": "K03",
+      "issue": 5,
+      "status": "TODO",
+      "code_sha": null,
+      "checks": [],
+      "blockers": []
+    },
+    {
+      "id": "K04",
+      "issue": 6,
+      "status": "TODO",
+      "code_sha": null,
+      "checks": [],
+      "blockers": []
+    },
+    {
+      "id": "K05",
+      "issue": 7,
+      "status": "TODO",
+      "code_sha": null,
+      "checks": [],
+      "blockers": []
+    },
+    {
+      "id": "K06",
+      "issue": 8,
+      "status": "TODO",
+      "code_sha": null,
+      "checks": [],
+      "blockers": []
+    },
+    {
+      "id": "K07",
+      "issue": 9,
+      "status": "TODO",
+      "code_sha": null,
+      "checks": [],
+      "blockers": []
+    },
+    {
+      "id": "K08",
+      "issue": 10,
+      "status": "TODO",
+      "code_sha": null,
+      "checks": [],
+      "blockers": []
+    },
+    {
+      "id": "K09",
+      "issue": 11,
+      "status": "TODO",
+      "code_sha": null,
+      "checks": [],
+      "blockers": []
+    },
+    {
+      "id": "K10",
+      "issue": 12,
+      "status": "TODO",
+      "code_sha": null,
+      "checks": [],
+      "blockers": []
+    },
+    {
+      "id": "K11",
+      "issue": 13,
+      "status": "TODO",
+      "code_sha": null,
+      "checks": [],
+      "blockers": []
+    },
+    {
+      "id": "K12",
+      "issue": 14,
+      "status": "TODO",
+      "code_sha": null,
+      "checks": [],
+      "blockers": []
+    },
+    {
+      "id": "K13",
+      "issue": 15,
+      "status": "TODO",
+      "code_sha": null,
+      "checks": [],
+      "blockers": []
+    },
+    {
+      "id": "F01",
+      "issue": 16,
+      "status": "DEFERRED",
+      "code_sha": null,
+      "checks": [],
+      "blockers": []
+    },
+    {
+      "id": "F02",
+      "issue": 17,
+      "status": "DEFERRED",
+      "code_sha": null,
+      "checks": [],
+      "blockers": []
+    },
+    {
+      "id": "F03",
+      "issue": 18,
+      "status": "DEFERRED",
+      "code_sha": null,
+      "checks": [],
+      "blockers": []
+    }
+  ]
+}
