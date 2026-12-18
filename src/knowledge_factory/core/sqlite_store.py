@@ -212,6 +212,61 @@ class SQLiteStore:
     def count(self) -> int:
         return int(self.connection.execute("SELECT count(*) FROM queue").fetchone()[0])
 
+    def status_summary(self, *, now: float | None = None) -> dict[str, Any]:
+        """Return an operator-safe snapshot of queue health.
+
+        The method deliberately returns counts and bounded error samples only;
+        payloads (which may contain transcripts) are never exposed by the CLI.
+        """
+        now = time.time() if now is None else now
+        by_status = {
+            str(row["status"]): int(row["count"])
+            for row in self.connection.execute(
+                "SELECT status, count(*) AS count FROM queue GROUP BY status ORDER BY status"
+            )
+        }
+        errors = [
+            {
+                "video_id": str(row["video_id"]),
+                "status": str(row["status"]),
+                "error": str(row["last_error"]),
+            }
+            for row in self.connection.execute(
+                "SELECT video_id, status, last_error FROM queue "
+                "WHERE last_error IS NOT NULL AND last_error != '' "
+                "ORDER BY rowid DESC LIMIT 20"
+            )
+        ]
+        active_leases = int(
+            self.connection.execute(
+                "SELECT count(*) FROM queue WHERE lease_until IS NOT NULL AND lease_until>?", (now,)
+            ).fetchone()[0]
+        )
+        expired_leases = int(
+            self.connection.execute(
+                "SELECT count(*) FROM queue WHERE lease_until IS NOT NULL AND lease_until<=?",
+                (now,),
+            ).fetchone()[0]
+        )
+        retries = int(
+            self.connection.execute("SELECT coalesce(sum(retries), 0) FROM queue").fetchone()[0]
+        )
+        return {
+            "total": self.count(),
+            "by_status": by_status,
+            "errors": errors,
+            "retries": retries,
+            "active_leases": active_leases,
+            "expired_leases": expired_leases,
+            "external_states": {
+                str(row["external_state"]): int(row["count"])
+                for row in self.connection.execute(
+                    "SELECT external_state, count(*) AS count FROM queue "
+                    "GROUP BY external_state ORDER BY external_state"
+                )
+            },
+        }
+
     def get(self, video_id: str) -> dict[str, Any] | None:
         row = self.connection.execute(
             "SELECT * FROM queue WHERE video_id=?", (video_id,)

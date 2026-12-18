@@ -100,6 +100,37 @@ def _cmd_status(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_queue_status(args: argparse.Namespace) -> int:
+    """Show durable SQLite queue health without exposing transcript payloads."""
+    from .core.sqlite_store import SQLiteStore
+
+    db = Path(args.database) if args.database else _paths.state_dir() / "queue.sqlite3"
+    if not db.exists():
+        print(f"queue database not found: {db}", file=sys.stderr)
+        return 2
+    with SQLiteStore(db) as queue:
+        summary = queue.status_summary()
+    if args.json:
+        print(json.dumps(summary, ensure_ascii=False, indent=2, sort_keys=True))
+        return 0
+    print(f"queue: {db}")
+    print(f"total: {summary['total']}")
+    print("statuses:")
+    for status, count in summary["by_status"].items():
+        print(f"  {status}: {count}")
+    print(f"retries: {summary['retries']}")
+    print(f"active_leases: {summary['active_leases']}")
+    print(f"expired_leases: {summary['expired_leases']}")
+    print(
+        f"external_states: {json.dumps(summary['external_states'], ensure_ascii=False, sort_keys=True)}"
+    )
+    if summary["errors"]:
+        print("recent_errors:")
+        for error in summary["errors"]:
+            print(f"  {error['video_id']} [{error['status']}]: {error['error']}")
+    return 0
+
+
 def _cmd_config(args: argparse.Namespace) -> int:
     from .core.config import get_settings
 
@@ -692,6 +723,11 @@ def _build_parser() -> argparse.ArgumentParser:
 
     sp = sub.add_parser("status", help="Показать статистику проекта")
     sp.set_defaults(func=_cmd_status)
+
+    sp = sub.add_parser("queue-status", help="Показать состояние SQLite-очереди")
+    sp.add_argument("--database", help="Путь к queue.sqlite3")
+    sp.add_argument("--json", action="store_true", help="Вывести машиночитаемый JSON")
+    sp.set_defaults(func=_cmd_queue_status)
 
     sp = sub.add_parser("config", help="Вывести текущую конфигурацию")
     sp.set_defaults(func=_cmd_config)
