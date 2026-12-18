@@ -5,10 +5,10 @@
   "started_at_utc": "2026-12-18T06:03:16+00:00",
   "deadline_utc": "2026-12-28T06:03:16+00:00",
   "last_verified_code_sha": null,
-  "remote_checkpoint": "98e429b5a4cfa2df3a3525f99157f73427974338",
-  "active_task": "K04",
-  "next_task": "K04",
-  "next_step": "Подключить Quick к SQLite и управляемому LlmClient, зафиксировать устойчивую выборку до 5000 с продолжением хвоста.",
+  "remote_checkpoint": "d253aeaab351207f203348b1d0289aa68a866db9",
+  "active_task": "K05",
+  "next_task": "K05",
+  "next_step": "Подключить версионированный кэш эмбеддингов полного текста, HDBSCAN и устойчивый выбор реальных представителей.",
   "external_run_authorized": false,
   "development_api_spend_usd": "0.00",
   "results": [
@@ -62,15 +62,22 @@
     {
       "id": "K04",
       "issue": 6,
-      "status": "WORKING",
-      "code_sha": null,
-      "checks": [],
-      "blockers": []
+      "status": "BLOCKED",
+      "code_sha": "d253aeaab351207f203348b1d0289aa68a866db9",
+      "checks": [
+        "195 passed в Docker с --network=none, pytest 10,32 с; образ K01 sha256:835d9341ff915d59d1db8377b0f242f0298d524d86eae8df16479643f65b7c7b с mounts src, tests, config кандидата. Ruff check 117 исходных замечаний, format только исходный ingest/youtube.py, mypy src 28 файлов без ошибок.",
+        "Охват Quick фиксируется диапазонами нормализованного текста. Главный тезис из середины попал в запрос. Две версии cues с одинаковым текстом дали один mock POST; родные интервалы сохранены.",
+        "Выборка 100 → 100 (50 social, 50 other); 500 → 500 (250/250); 5001 → 5000 (2500 social из 2501 и 2500 other). Хвост из 1 ID получил приоритет следующей волны перед новыми входами. Другие сферы в этих наборах отсутствовали. Ноль пропусков, ошибок и API-токенов в синтетических выборках с заранее заданной разметкой; реальные расходы $0.",
+        "Границы 0/3/4999/5000/5001, восстановление snapshot после reopen, устойчивый seed, разные приоритеты, сохранение исходников дубликата."
+      ],
+      "blockers": [
+        "Ограниченная приёмка A09 требует повторить тесты при действующих cgroups и swap. Quick доступен как конечный шаг; сквозной диспетчер будет подключён в K12."
+      ]
     },
     {
       "id": "K05",
       "issue": 7,
-      "status": "TODO",
+      "status": "WORKING",
       "code_sha": null,
       "checks": [],
       "blockers": []
