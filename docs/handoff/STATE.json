@@ -5,10 +5,10 @@
   "started_at_utc": "2026-12-18T06:03:16+00:00",
   "deadline_utc": "2026-12-28T06:03:16+00:00",
   "last_verified_code_sha": null,
-  "remote_checkpoint": "d253aeaab351207f203348b1d0289aa68a866db9",
-  "active_task": "K05",
-  "next_task": "K05",
-  "next_step": "Подключить версионированный кэш эмбеддингов полного текста, HDBSCAN и устойчивый выбор реальных представителей.",
+  "remote_checkpoint": "52a0c3e99fc9ae9a9879c9ae00459369ec45561b",
+  "active_task": "K06",
+  "next_task": "K06",
+  "next_step": "Подключить OpenRouter Batch, до POST сохранять пакет и резерв, после получения ID читать результаты постранично.",
   "external_run_authorized": false,
   "development_api_spend_usd": "0.00",
   "results": [
@@ -77,15 +77,22 @@
     {
       "id": "K05",
       "issue": 7,
-      "status": "WORKING",
-      "code_sha": null,
-      "checks": [],
-      "blockers": []
+      "status": "BLOCKED",
+      "code_sha": "52a0c3e99fc9ae9a9879c9ae00459369ec45561b",
+      "checks": [
+        "202 passed в Docker с --network=none, pytest 10,07 с; образ K01 sha256:835d9341ff915d59d1db8377b0f242f0298d524d86eae8df16479643f65b7c7b с mounts src, tests, config кандидата. Ruff check 117 исходных замечаний, format только исходный ingest/youtube.py, mypy src 29 файлов без ошибок.",
+        "Смещённые cues сохранили собственное время; одинаковый полный текст дал один документный вектор и 3 имитированных запроса на три неперекрывающихся фрагмента. Повторный запуск и новый источник не изменили сохранённую волну. Неверные размерность, NaN, бесконечность, нулевой вектор и смешение моделей блокируются.",
+        "Реальный HDBSCAN на синтетических группах нашёл ожидаемых представителей и отдельный шум. Проверка worker на 5000 синтетических векторах 48D: 5000 членов, 10 представителей, 0 шума, пик RSS процесса 187715584 байт, SQLite+WAL+SHM 9916888 байт. Пик cgroup 8 ГиБ относится к общей среде и не является измерением worker.",
+        "NumPy, SciPy, scikit-learn и threadpoolctl включены в runtime-зависимости, версии уже присутствовали в uv.lock и тестовом образе. uv lock resolved 75 packages."
+      ],
+      "blockers": [
+        "Ограниченная приёмка требует прогнать K05 на рабочем размере вектора и подтвердить cgroup RSS/CPU/swap. Реальные embeddings и корпус не использовались."
+      ]
     },
     {
       "id": "K06",
       "issue": 8,
-      "status": "TODO",
+      "status": "WORKING",
       "code_sha": null,
       "checks": [],
       "blockers": []
