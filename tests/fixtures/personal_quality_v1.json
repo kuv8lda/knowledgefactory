@@ -1,0 +1,310 @@
+{
+  "version": "personal-quality-v1",
+  "origin": "synthetic",
+  "cases": [
+    {
+      "id": "exact-finance",
+      "expected": true,
+      "quote": "The estimator copied the same formula before checking its source.",
+      "timestamp": "00:00:02",
+      "cues": [
+        [
+          0,
+          2.4,
+          5.4,
+          "The estimator copied the same formula before checking its source."
+        ]
+      ]
+    },
+    {
+      "id": "corrected-clock",
+      "expected": true,
+      "quote": "The estimator copied the same formula before checking its source.",
+      "timestamp": "00:20:00",
+      "cues": [
+        [
+          0,
+          2.4,
+          5.4,
+          "The estimator copied the same formula before checking its source."
+        ]
+      ]
+    },
+    {
+      "id": "exact-russian",
+      "expected": true,
+      "quote": "проверка обнаружила ошибку после копирования формулы.",
+      "timestamp": "00:00:03",
+      "cues": [
+        [
+          0,
+          3.2,
+          6.2,
+          "Проверка обнаружила ошибку после копирования формулы."
+        ]
+      ]
+    },
+    {
+      "id": "exact-substring",
+      "expected": true,
+      "quote": "same formula before checking",
+      "timestamp": "00:00:02",
+      "cues": [
+        [
+          0,
+          2.4,
+          5.4,
+          "The estimator copied the same formula before checking its source."
+        ]
+      ]
+    },
+    {
+      "id": "repeated-anchored",
+      "expected": true,
+      "quote": "The estimator copied the same formula before checking its source.",
+      "timestamp": "00:00:11",
+      "cues": [
+        [
+          0,
+          2,
+          5,
+          "The estimator copied the same formula before checking its source."
+        ],
+        [
+          1,
+          11,
+          14,
+          "The estimator copied the same formula before checking its source."
+        ]
+      ]
+    },
+    {
+      "id": "adjacent-cues",
+      "expected": true,
+      "quote": "copied the formula before the first check",
+      "timestamp": "00:00:02",
+      "cues": [
+        [
+          0,
+          2,
+          5,
+          "The team copied the formula"
+        ],
+        [
+          1,
+          5,
+          8,
+          "before the first check arrived."
+        ]
+      ]
+    },
+    {
+      "id": "fuzzy-threshold",
+      "expected": true,
+      "quote": "alpha bravo delta hotel tango xxxxxxzzzz",
+      "timestamp": "00:00:02",
+      "cues": [
+        [
+          0,
+          2,
+          5,
+          "alpha bravo delta hotel tango yyyyyyzzzz"
+        ]
+      ]
+    },
+    {
+      "id": "negative-preserved",
+      "expected": true,
+      "quote": "Adding a second check does not increase throughput under the same conditions.",
+      "timestamp": "00:00:02",
+      "cues": [
+        [
+          0,
+          2,
+          5,
+          "Adding a second check does not increase throughput under the same conditions."
+        ]
+      ]
+    },
+    {
+      "id": "quantity-preserved",
+      "expected": true,
+      "quote": "20 mg for the isolated control sample",
+      "timestamp": "00:00:02",
+      "cues": [
+        [
+          0,
+          2,
+          5,
+          "The report records 20 mg for the isolated control sample under these conditions."
+        ]
+      ]
+    },
+    {
+      "id": "fuzzy-orthography",
+      "expected": true,
+      "quote": "The estimatr copied the same formula before checking its source.",
+      "timestamp": "00:00:02",
+      "cues": [
+        [
+          0,
+          2,
+          5,
+          "The estimator copied the same formula before checking its source."
+        ]
+      ]
+    },
+    {
+      "id": "repeated-unanchored",
+      "expected": false,
+      "quote": "The estimator copied the same formula before checking its source.",
+      "timestamp": "00:00:15",
+      "cues": [
+        [
+          0,
+          2,
+          5,
+          "The estimator copied the same formula before checking its source."
+        ],
+        [
+          1,
+          11,
+          14,
+          "The estimator copied the same formula before checking its source."
+        ]
+      ]
+    },
+    {
+      "id": "nonadjacent-cues",
+      "expected": false,
+      "quote": "copied the formula before the first check",
+      "timestamp": "00:00:02",
+      "cues": [
+        [
+          0,
+          2,
+          5,
+          "The team copied the formula"
+        ],
+        [
+          2,
+          5,
+          8,
+          "before the first check arrived."
+        ]
+      ]
+    },
+    {
+      "id": "fuzzy-below",
+      "expected": false,
+      "quote": "alpha bravo delta hotel tango xxxxxxzzzz",
+      "timestamp": "00:00:02",
+      "cues": [
+        [
+          0,
+          2,
+          5,
+          "alpha bravo delta hotel tango yyyyyyyzzz"
+        ]
+      ]
+    },
+    {
+      "id": "fuzzy-wrong-clock",
+      "expected": false,
+      "quote": "The estimatr copied the same formula before checking its source.",
+      "timestamp": "00:00:03",
+      "cues": [
+        [
+          0,
+          2,
+          5,
+          "The estimator copied the same formula before checking its source."
+        ]
+      ]
+    },
+    {
+      "id": "removed-negative",
+      "expected": false,
+      "quote": "Adding a second check does increase throughput under the same conditions.",
+      "timestamp": "00:00:02",
+      "cues": [
+        [
+          0,
+          2,
+          5,
+          "Adding a second check does not increase throughput under the same conditions."
+        ]
+      ]
+    },
+    {
+      "id": "clipped-negative",
+      "expected": false,
+      "quote": "increase throughput under the same conditions",
+      "timestamp": "00:00:02",
+      "cues": [
+        [
+          0,
+          2,
+          5,
+          "Adding a second check does not increase throughput under the same conditions."
+        ]
+      ]
+    },
+    {
+      "id": "wrong-quantity",
+      "expected": false,
+      "quote": "The report records 25 mg for the isolated control sample under these conditions.",
+      "timestamp": "00:00:02",
+      "cues": [
+        [
+          0,
+          2,
+          5,
+          "The report records 20 mg for the isolated control sample under these conditions."
+        ]
+      ]
+    },
+    {
+      "id": "wrong-unit",
+      "expected": false,
+      "quote": "The report records 20 g for the isolated control sample under these conditions.",
+      "timestamp": "00:00:02",
+      "cues": [
+        [
+          0,
+          2,
+          5,
+          "The report records 20 mg for the isolated control sample under these conditions."
+        ]
+      ]
+    },
+    {
+      "id": "wrong-sign",
+      "expected": false,
+      "quote": "The report records -20 mg for the isolated control sample under these conditions.",
+      "timestamp": "00:00:02",
+      "cues": [
+        [
+          0,
+          2,
+          5,
+          "The report records 20 mg for the isolated control sample under these conditions."
+        ]
+      ]
+    },
+    {
+      "id": "unrelated-source",
+      "expected": false,
+      "quote": "The estimator copied the same formula before checking its source.",
+      "timestamp": "00:00:02",
+      "cues": [
+        [
+          0,
+          2,
+          5,
+          "This source describes an unrelated scheduling decision."
+        ]
+      ]
+    }
+  ]
+}
