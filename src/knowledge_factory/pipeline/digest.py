@@ -234,25 +234,67 @@ def _script(main: list[Card], transfer: Card | None, age: int) -> str:
     paragraphs = []
     if age > 14:
         paragraphs.append(f"Attention profile last updated {age} days ago.")
+    paragraphs.append(
+        "Listen for the step that connects a cause and its outcome. A label can sound familiar "
+        "while concealing that connection. A useful explanation tells you what would have to "
+        "happen between the two and when you would expect the outcome to change. Keep those "
+        "ideas separate as you listen. When the source describes an example, ask what it "
+        "actually observed and which parts of the explanation were inferred afterwards. "
+        "The original words and the point where they occur are available on the reading page."
+    )
     for card in main:
         paragraphs.append(
-            f"Today's mechanism is {card.name}. The source describes it this way. {card.structure} "
-            f"Look for this condition. {card.conditions[0]} A limit is {card.limits[0]} "
-            "You can compare that account to the original quote on the reading page. "
-            "Think of an observation that would make you revise the explanation."
+            f"Consider {card.name}. The source describes it this way. {card.structure} "
+            f"Look for this condition in the account. {card.conditions[0]} A limit is {card.limits[0]} "
+            "The condition tells you where to look for the proposed connection. The limit "
+            "gives you a case worth checking even if the explanation initially sounds right. "
+            "Picture the source's sequence of events without assuming that each later event "
+            "was caused by the earlier one. Where would you need an independent observation "
+            "to tell the difference? Hold that question as you consider the evidence."
         )
+    paragraphs.append(
+        "A quotation can settle what the source said. The strength of the explanation also "
+        "depends on the observations behind it. If two accounts describe the same outcome, "
+        "consider whether they have identified separate causes or are only using different names "
+        "for the same intermediate step. An exception is particularly informative when the stated "
+        "condition held but the outcome still changed. It may show that another condition was "
+        "important or that the original account was too broad. You can leave that question open "
+        "if the passage does not give enough information."
+    )
+    paragraphs.append(
+        "When you look up the passage, start near the time shown beside the quote and continue "
+        "until the author finishes the thought. Listen for qualifiers about where it happened and "
+        "how the result was measured. If a qualifier changes the apparent claim, keep it attached to "
+        "the example. Check whether a second source contributes a separate observation or retells "
+        "the same one. That distinction changes how much you can learn from agreement between "
+        "the accounts. A missing comparison is a reason to suspend a conclusion."
+    )
     if transfer is not None:
         paragraphs.append(
             f"Consider a second mechanism from {transfer.domain}. {transfer.structure} "
             f"It depends on this condition. {transfer.conditions[0]} "
-            "Where would the condition behind today's main mechanism hold in this example, "
-            "and what would make the analogy fail?"
+            "Similarity between the outcomes is a starting point for comparison. Look for "
+            "the corresponding intermediate step. If one example relies on a condition that "
+            "has no counterpart in the other, the analogy may only work in a narrow setting. "
+            "Where would the condition behind today's main mechanism hold here, and what "
+            "would make the analogy fail?"
         )
     else:
-        paragraphs.append("Today's verified material did not supply a cross-domain example.")
+        paragraphs.append(
+            "Today's verified material did not supply a cross-domain example. Compare two "
+            "cases within the source's own setting. Think about changing only the condition "
+            "that the author called important. In one case it holds. In the other it does not. "
+            "What difference would you expect to see in the intermediate step? An outcome "
+            "that stays the same across both cases could mean the condition matters less than "
+            "the account suggests. It could also mean that the proposed comparison was incomplete."
+        )
     paragraphs.append(
-        "If it is useful and safe, write down one point where the condition applies in ordinary work, "
-        "along with a single observation that would make you change your mind."
+        "If it is useful and safe, write down one point where the condition may apply in ordinary "
+        "work, along with a single observation that would make you change your mind. Choose a case "
+        "you can recognize from your own experience. Keep the observation close enough to the "
+        "proposed intermediate step that it could help distinguish two accounts of what happened. "
+        "If the condition cannot be observed in your setting, leave it as a question for the source "
+        "rather than making a decision from the analogy."
     )
     return "\n\n".join(paragraphs)
 

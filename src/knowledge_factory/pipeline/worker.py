@@ -80,6 +80,7 @@ class PersonalPlan(StrictModel):
     delivery: bool = False
     backup: bool = False
     tts_voice: str = ""
+    tts_speed: float | None = Field(default=None, ge=0.25, le=4, allow_inf_nan=False)
     telegraph_token: SecretStr = SecretStr("")
 
 
@@ -348,6 +349,7 @@ def run_personal(
                             speech_key=settings.openrouter_api_key,
                             telegraph_token=page_key,
                             telegram_token=tg_key,
+                            speech_speed=plan.tts_speed,
                         )
                         if plan.delivery
                         and target
@@ -357,7 +359,11 @@ def run_personal(
                         else None
                     )
                     delivery = (
-                        DeliveryWorker(queue, wire, paths.data_dir() / "audio") if wire else None
+                        DeliveryWorker(
+                            queue, wire, paths.data_dir() / "audio", speech_speed=plan.tts_speed
+                        )
+                        if wire
+                        else None
                     )
                     result = run_cycle(
                         queue,

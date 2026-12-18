@@ -149,11 +149,19 @@ def page_nodes(public: dict[str, Any]) -> list[dict[str, Any]]:
 
 
 class DeliveryWorker:
-    def __init__(self, queue: SQLiteStore, transport: DeliveryTransport, directory: Path) -> None:
+    def __init__(
+        self,
+        queue: SQLiteStore,
+        transport: DeliveryTransport,
+        directory: Path,
+        *,
+        speech_speed: float | None = None,
+    ) -> None:
         self.connection = queue.connection
         self.ledger = OperationLedger(queue)
         self.transport = transport
         self.directory = directory
+        self.speech_parameters = [] if speech_speed is None else [speech_speed]
 
     def step(self, issue_id: str, recipient: str, voice: str, tariff: Tariff) -> str:
         if (
@@ -169,7 +177,7 @@ class DeliveryWorker:
             ).fetchone()
             if issue is None:
                 raise OperationBlockedError("daily issue is missing")
-            target = request_fingerprint([recipient, voice, tariff.model])
+            target = request_fingerprint([recipient, voice, tariff.model, *self.speech_parameters])
             self.connection.execute(
                 "INSERT INTO delivery_jobs(issue_id,target_hash) VALUES (?,?) ON CONFLICT DO NOTHING",
                 (issue_id, target),
@@ -188,7 +196,7 @@ class DeliveryWorker:
             intent = OperationRequest(
                 f"{issue_id}:tts",
                 "tts",
-                request_fingerprint([voice, script]),
+                request_fingerprint([voice, script, *self.speech_parameters]),
                 tariff,
                 len(script),
                 0,
@@ -255,19 +263,19 @@ class DeliveryWorker:
 
     @staticmethod
     def _audio_receipt(path: Path, response: AudioReply) -> Receipt:
-        if not response.id:
-            raise ValueError("provider audio receipt ID is required")
+        sha = hashlib.sha256(response.mp3).hexdigest()
+        receipt_id = f"tts:{response.id}" if response.id else f"tts-artifact:{path.stem}:{sha}"
         if not 0 < len(response.mp3) <= MP3_MAX_BYTES:
-            return Receipt(f"tts:{response.id}", response.actual_nanos, {"invalid": True})
+            return Receipt(receipt_id, response.actual_nanos, {"invalid": True})
         _atomic_audio(path, response.mp3)
         try:
             seconds = verified_audio(path)
         except (ValueError, subprocess.TimeoutExpired):
-            return Receipt(f"tts:{response.id}", response.actual_nanos, {"invalid": True})
+            return Receipt(receipt_id, response.actual_nanos, {"invalid": True})
         return Receipt(
-            f"tts:{response.id}",
+            receipt_id,
             response.actual_nanos,
-            {"sha256": hashlib.sha256(response.mp3).hexdigest(), "seconds": seconds},
+            {"sha256": sha, "seconds": seconds},
         )
 
     def confirm_audio(self, issue_id: str, reply: AudioReply) -> None:
@@ -293,7 +301,7 @@ class DeliveryWorker:
         ).fetchone()
         if (
             row is None
-            or row[0] != request_fingerprint([recipient, voice, model])
+            or row[0] != request_fingerprint([recipient, voice, model, *self.speech_parameters])
             or type(message_id) is not int
             or message_id <= 0
         ):
@@ -327,12 +335,19 @@ class DeliveryWorker:
 
 class HttpDeliveryTransport:
     def __init__(
-        self, client: httpx.Client, *, speech_key: str, telegraph_token: str, telegram_token: str
+        self,
+        client: httpx.Client,
+        *,
+        speech_key: str,
+        telegraph_token: str,
+        telegram_token: str,
+        speech_speed: float | None = None,
     ) -> None:
         self.client = client
         self.speech_key = speech_key
         self.telegraph_token = telegraph_token
         self.telegram_token = telegram_token
+        self.speech_speed = speech_speed
 
     @staticmethod
     def _status(status: int) -> None:
@@ -342,11 +357,19 @@ class HttpDeliveryTransport:
             raise ValueError("delivery response is indeterminate")
 
     def synthesize(self, model: str, voice: str, script: str) -> AudioReply:
+        body: dict[str, Any] = {
+            "model": model,
+            "input": script,
+            "voice": voice,
+            "response_format": "mp3",
+        }
+        if self.speech_speed is not None:
+            body["speed"] = self.speech_speed
         with self.client.stream(
             "POST",
             "https://openrouter.ai/api/v1/audio/speech",
             headers={"Authorization": f"Bearer {self.speech_key}"},
-            json={"model": model, "input": script, "voice": voice, "response_format": "mp3"},
+            json=body,
             follow_redirects=False,
         ) as response:
             self._status(response.status_code)
@@ -358,9 +381,7 @@ class HttpDeliveryTransport:
             receipt_id = response.headers.get("x-generation-id") or response.headers.get(
                 "x-request-id"
             )
-            if not receipt_id:
-                raise ValueError("speech response has no provider receipt ID")
-            return AudioReply(receipt_id, bytes(data))
+            return AudioReply(receipt_id or "", bytes(data))
 
     def create_page(self, title: str, nodes: list[dict[str, Any]]) -> str:
         response = self.client.post(

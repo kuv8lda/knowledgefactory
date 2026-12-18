@@ -65,6 +65,7 @@ def test_two_profiles_change_ranking_without_reprocessing_and_preserve_private_d
         assert a.status == "ready" and not a.alert_due
         row = _issue(db, a.issue_id)
         public = json.loads(row["public_json"])
+        assert 500 <= len(row["script"].split()) <= 750
         assert public["cards"][0]["domain"] == "finance"
         assert public["cards"][0]["evidence"]["url"].endswith(f"v={VIDEO}&t=1s")
         assert 2 <= len(public["reading"]) <= 3

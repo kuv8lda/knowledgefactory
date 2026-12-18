@@ -5,12 +5,18 @@ import subprocess
 from datetime import UTC, datetime
 from unittest.mock import Mock
 
+import httpx
 import pytest
 from imageio_ffmpeg import get_ffmpeg_exe
 
 from knowledge_factory.core.operations import OperationBlockedError, OperationLedger, Tariff
 from knowledge_factory.core.sqlite_store import SQLiteStore
-from knowledge_factory.pipeline.delivery import AudioReply, DeliveryWorker, verified_audio
+from knowledge_factory.pipeline.delivery import (
+    AudioReply,
+    DeliveryWorker,
+    HttpDeliveryTransport,
+    verified_audio,
+)
 
 ISSUE = "1" * 64
 CHAT = "-1001234567890"
@@ -188,3 +194,36 @@ def test_committed_receipt_survives_crash_before_local_phase_write(
         == transport.send_audio.call_count
         == 1
     )
+
+
+def test_raw_speech_response_without_vendor_id_keeps_reserve_and_reuses_audio(tmp_path, encoded):
+    seen = []
+
+    def audio_response(request):
+        seen.append(json.loads(request.content))
+        return httpx.Response(200, content=encoded, headers={"Content-Type": "audio/mpeg"})
+
+    with (
+        httpx.Client(transport=httpx.MockTransport(audio_response)) as client,
+        SQLiteStore(tmp_path / "queue.sqlite3") as db,
+    ):
+        _setup(db)
+        wire = HttpDeliveryTransport(
+            client,
+            speech_key="fixture",
+            telegraph_token="fixture",
+            telegram_token="1:fixture",
+            speech_speed=0.85,
+        )
+        worker = DeliveryWorker(db, wire, tmp_path / "artifacts", speech_speed=0.85)
+        assert _step(worker) == "audio"
+        assert seen[0]["speed"] == 0.85
+        row = db.connection.execute(
+            "SELECT reserve_nanos,actual_nanos,receipt_id FROM operations"
+        ).fetchone()
+        assert row[0] > 0 and row[1] is None
+        assert row[2].startswith("tts-artifact:")
+        with db.connection:
+            db.connection.execute("UPDATE delivery_jobs SET audio_sha=NULL,audio_seconds=NULL")
+        assert _step(worker) == "audio"
+        assert len(seen) == 1
