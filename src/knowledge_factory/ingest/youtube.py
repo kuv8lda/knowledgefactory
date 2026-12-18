@@ -153,7 +153,7 @@ def run_yt_dlp_retries(
         env = _proxy_env(settings)
         try:
             p = subprocess.run(cmd, capture_output=True, text=True, env=env, timeout=timeout)
-            if p.returncode == 0:
+            if p.returncode in (0, -9, 137):
                 return p.returncode, p.stdout, p.stderr
             last_rc, last_out, last_err = p.returncode, p.stdout, p.stderr
         except subprocess.TimeoutExpired:
@@ -271,6 +271,8 @@ class SubtitleFetchError(RuntimeError, ValueError):
 
 def classify_subtitle_error(returncode: int, stderr: str) -> str:
     """Classify explicit diagnostics; a nonzero exit alone never proves no subtitles."""
+    if returncode in (-9, 137):
+        return "child_killed"
     message = stderr.lower()
     if returncode == 124 or "timed out" in message or message.strip() == "timeout":
         return "timeout"
@@ -280,7 +282,8 @@ def classify_subtitle_error(returncode: int, stderr: str) -> str:
     if any(text in message for text in ("sign in", "sign-in", "login required", "http error 401")):
         return "auth_failed"
     if returncode == 0 and any(
-        text in message for text in ("no subtitles", "no automatic captions", "no matching subtitles")
+        text in message
+        for text in ("no subtitles", "no automatic captions", "no matching subtitles")
     ):
         return "no_subtitles"
     return "unknown"
@@ -374,7 +377,11 @@ def fetch_cued_transcript(
                 timeout=300,
             )
             classified = classify_subtitle_error(rc, stderr)
-            error_class = classified if rc or classified not in ("unknown", "no_subtitles") else None
+            if classified == "child_killed":
+                raise SubtitleFetchError(classified)
+            error_class = (
+                classified if rc or classified not in ("unknown", "no_subtitles") else None
+            )
             for path in sorted(Path(tmp).glob(f"{video_id}.*")):
                 if path.suffix.lower() not in (".vtt", ".srt"):
                     continue

@@ -1,0 +1,26 @@
+[Unit]
+Description=Knowledge Factory Personal monitor
+After=network-online.target
+Wants=network-online.target
+StartLimitIntervalSec=300
+StartLimitBurst=5
+
+[Service]
+Type=simple
+User=knowledge-factory
+WorkingDirectory=/opt/knowledge-factory/current
+Environment=KNOWLEDGE_FACTORY_HOME=/var/lib/knowledge-factory
+EnvironmentFile=-/etc/knowledge-factory/bot.env
+ExecStart=/opt/knowledge-factory/current/.venv/bin/kf monitor
+Restart=always
+RestartSec=10
+OOMPolicy=stop
+MemoryHigh=80M
+MemoryMax=96M
+UMask=0077
+NoNewPrivileges=yes
+ProtectSystem=strict
+ReadWritePaths=/var/lib/knowledge-factory
+
+[Install]
+WantedBy=multi-user.target

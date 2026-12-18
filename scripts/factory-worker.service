@@ -1,0 +1,28 @@
+[Unit]
+Description=Knowledge Factory Personal worker
+After=network-online.target
+Wants=network-online.target
+StartLimitIntervalSec=300
+StartLimitBurst=5
+
+[Service]
+Type=simple
+User=knowledge-factory
+WorkingDirectory=/opt/knowledge-factory/current
+Environment=KNOWLEDGE_FACTORY_HOME=/var/lib/knowledge-factory
+Environment=OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=1 NUMEXPR_NUM_THREADS=1
+EnvironmentFile=/etc/knowledge-factory/worker.env
+ExecStart=/opt/knowledge-factory/current/.venv/bin/kf run --service
+Restart=always
+RestartSec=10
+OOMPolicy=continue
+MemoryHigh=540M
+MemoryMax=600M
+CPUQuota=100%
+UMask=0077
+NoNewPrivileges=yes
+ProtectSystem=strict
+ReadWritePaths=/var/lib/knowledge-factory
+
+[Install]
+WantedBy=multi-user.target

@@ -259,6 +259,16 @@ _SCHEMA_V10 = (
     )
     """,
 )
+_SCHEMA_V11 = (
+    "CREATE TABLE restore_fence (id INTEGER PRIMARY KEY CHECK(id=1), restored_at REAL NOT NULL)",
+    """
+    CREATE TABLE worker_heartbeat (
+        id INTEGER PRIMARY KEY CHECK(id=1),
+        last_seen REAL NOT NULL,
+        last_progress REAL NOT NULL
+    )
+    """,
+)
 _MIGRATIONS = {
     1: _SCHEMA_V2,
     2: OPERATIONS_SCHEMA,
@@ -269,8 +279,9 @@ _MIGRATIONS = {
     7: _SCHEMA_V8,
     8: _SCHEMA_V9,
     9: _SCHEMA_V10,
+    10: _SCHEMA_V11,
 }
-_SCHEMA_VERSION = 10
+_SCHEMA_VERSION = 11
 _NEXT = {
     "pending": "fetched",
     "fetched": "quick_done",
@@ -279,7 +290,16 @@ _NEXT = {
     "extracted": "done",
 }
 _SAFE_ERROR_CATEGORIES = frozenset(
-    {"auth_failed", "http_403", "http_429", "no_subtitles", "parse_error", "timeout", "unknown"}
+    {
+        "auth_failed",
+        "child_killed",
+        "http_403",
+        "http_429",
+        "no_subtitles",
+        "parse_error",
+        "timeout",
+        "unknown",
+    }
 )
 
 

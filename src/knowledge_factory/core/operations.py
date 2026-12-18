@@ -242,6 +242,8 @@ class OperationLedger:
                 return Receipt(
                     row["receipt_id"], row["actual_nanos"], json.loads(row["result_json"])
                 )
+            if self.connection.execute("SELECT 1 FROM restore_fence LIMIT 1").fetchone():
+                raise OperationBlockedError("restore requires external operation reconciliation")
             if row["state"] != "prepared" or row["next_attempt_at"] > now:
                 raise OperationBlockedError("operation is not eligible for submission")
             live_period = datetime.fromtimestamp(now, UTC).strftime("%Y-%m")

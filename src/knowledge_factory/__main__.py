@@ -629,6 +629,73 @@ def _cmd_wave(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_backup(args: argparse.Namespace) -> int:
+    from .ops.backup import create_backup
+
+    source = Path(args.database) if args.database else _paths.state_dir() / "queue.sqlite3"
+    snapshot = create_backup(source, Path(args.destination))
+    print(json.dumps({"sha256": snapshot.sha256, "counts": snapshot.counts}, sort_keys=True))
+    return 0
+
+
+def _cmd_restore(args: argparse.Namespace) -> int:
+    from .ops.backup import restore_backup
+
+    snapshot = restore_backup(Path(args.snapshot), Path(args.destination))
+    print(json.dumps({"sha256": snapshot.sha256, "counts": snapshot.counts}, sort_keys=True))
+    return 0
+
+
+def _cmd_monitor(args: argparse.Namespace) -> int:
+    import os
+    import subprocess
+    import time
+
+    import httpx
+
+    from .ops.monitor import collect_alerts, notify_once
+
+    if args.interval <= 0:
+        raise ValueError("monitor interval must be positive")
+    root = _paths.get_home(create=False)
+    state = root / "data" / "state"
+    token = os.environ.get("TELEGRAM_BOT_TOKEN", "")
+    recipient = os.environ.get("KF_ALERT_CHAT_ID", "")
+    if args.telegram and (not token or not recipient):
+        raise ValueError("alert delivery needs configured Telegram credentials")
+
+    def send(event: str) -> None:
+        print(f"factory alert {event}", flush=True)
+        if args.telegram:
+            response = httpx.post(
+                f"https://api.telegram.org/bot{token}/sendMessage",
+                json={"chat_id": recipient, "text": f"Knowledge Factory alert: {event}"},
+                timeout=15,
+                follow_redirects=False,
+            )
+            response.raise_for_status()
+
+    while True:
+        service_result = None
+        try:
+            state_result = subprocess.run(
+                ["systemctl", "show", "factory-worker.service", "--property=Result", "--value"],
+                capture_output=True,
+                check=False,
+                text=True,
+                timeout=5,
+            )
+            if state_result.returncode == 0:
+                service_result = state_result.stdout.strip()
+        except (OSError, subprocess.TimeoutExpired):
+            pass
+        events = collect_alerts(state / "queue.sqlite3", root, service_result=service_result)
+        notify_once(state / "monitor.sqlite3", events, send)
+        if args.once:
+            return 0
+        time.sleep(args.interval)
+
+
 def _cmd_mark_sent(args: argparse.Namespace) -> int:
     from .core.config import get_settings
 
@@ -692,6 +759,22 @@ def _build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--capacity", type=int, default=5000)
     sp.set_defaults(func=_cmd_wave)
 
+    sp = sub.add_parser("backup", help="Create a private SQLite online backup")
+    sp.add_argument("destination")
+    sp.add_argument("--database")
+    sp.set_defaults(func=_cmd_backup)
+
+    sp = sub.add_parser("restore", help="Restore a private backup into a new directory")
+    sp.add_argument("snapshot")
+    sp.add_argument("destination")
+    sp.set_defaults(func=_cmd_restore)
+
+    sp = sub.add_parser("monitor", help="Observe worker health and deduplicate alerts")
+    sp.add_argument("--once", action="store_true")
+    sp.add_argument("--interval", type=float, default=30)
+    sp.add_argument("--telegram", action="store_true")
+    sp.set_defaults(func=_cmd_monitor)
+
     sp = sub.add_parser("config", help="Вывести текущую конфигурацию")
     sp.set_defaults(func=_cmd_config)
 
@@ -715,7 +798,7 @@ def main(argv: list[str] | None = None) -> int:
     parser = _build_parser()
     args = parser.parse_args(argv)
     try:
-        if args.func is not _cmd_queue_status:
+        if args.func not in (_cmd_queue_status, _cmd_backup, _cmd_restore, _cmd_monitor):
             _paths.ensure_all_dirs()
         rc = args.func(args)
         return int(rc) if isinstance(rc, int) else 0
