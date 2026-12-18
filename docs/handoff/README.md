@@ -4,6 +4,8 @@
 
 У владельца есть полчаса в день. На выходе — один английский MP3 на 5–7 минут, проверяемые цитаты с тайм-кодами на Telegraph и один вопрос, который заставляет самому увидеть перенос. Интересуют знания, меняющие решение или практику. Общение с машиной не должно становиться условием самостоятельного действия.
 
+**Старт в Codex** — GPT-6.2 Sol · Medium · Standard. Если начинаешь с K07, K08 или K12, выбирай GPT-6.3 Astra · Medium. [Модель и effort](08-MODELS.md) выбирают при запуске. Для работы без переключений достаточно продолжать на текущей модели с теми же проверками.
+
 ## Вставить в новую сессию
 
 > Открой kuv8lda/knowledgefactory, ветку docs/personal-1-handoff и задачу #2. Прочитай AGENTS.md и docs/handoff/README.md. Продолжай в отдельной ветке реализации по K01–K13 до общего предела 240 часов от первого старта. Если журнал уже есть, сверяй его с Git и продолжай с первой незакрытой проверки. Сначала проверь, что изменения PR #1 присутствуют. Не переписывай queue-status. Работай до проверяемого результата, сохраняй после каждого шага SHA, доказательства, блокеры и следующий шаг. При блокировке возьми независимую работу. Не расходуй деньги, не публикуй выпуски, не меняй master, не сливай PR и не трогай VPS. Не начинай F01–F03. Оставь честный отчёт по матрице приёмки.
@@ -23,25 +25,28 @@
 | [05 · Приёмка](05-ACCEPTANCE.md) | До первой правки и перед заявлением о готовности. Восемь контрольных видео, 18 групп проверок. |
 | [06 · Адаптивный партнёр](06-ADAPTIVE.md) | Будущий приватный слой и три проверяемых сценария по мотивам фильмов и сериала. |
 | [07 · Исследования и группа](07-RESEARCH-NETWORK.md) | Будущий ускоренный режим, карта незнания и независимая проверка участниками. |
+| [08 · Модели и effort](08-MODELS.md) | Выбор для одной длинной сессии, планирования, кода, отладки и проверки каждой задачи. |
 
 ## Маршрут
 
-| День 1 | [K01 · #3](https://github.com/kuv8lda/knowledgefactory/issues/3) | — | Зафиксировать исходную версию и воспроизводимую проверку в Docker |
-| День 2 | [K02 · #4](https://github.com/kuv8lda/knowledgefactory/issues/4) | K01 | Соединить SQLite, очередной шаг и регулярный сбор A |
-| День 2 | [K03 · #5](https://github.com/kuv8lda/knowledgefactory/issues/5) | K01 | Ограничить расходы и повторные внешние операции |
-| День 3 | [K04 · #6](https://github.com/kuv8lda/knowledgefactory/issues/6) | K02, K03 | Quick layer и воспроизводимая первая волна B до 5 000 видео |
-| День 4 | [K05 · #7](https://github.com/kuv8lda/knowledgefactory/issues/7) | K04 | Реализовать точный дедуп, embeddings и HDBSCAN до экстракции |
-| День 4 | [K06 · #8](https://github.com/kuv8lda/knowledgefactory/issues/8) | K03 | Добавить OpenRouter Batch в LlmClient и безопасную сверку |
-| День 5 | [K07 · #9](https://github.com/kuv8lda/knowledgefactory/issues/9) | K05, K06 | Извлекать механизмы и проверять каждую цитату по исходным cues |
-| День 6 | [K08 · #10](https://github.com/kuv8lda/knowledgefactory/issues/10) | K07 | Проверить каждый вариант кластера и сохранить уникальные свидетельства |
-| День 7 | [K09 · #11](https://github.com/kuv8lda/knowledgefactory/issues/11) | K08 | Собрать персональный выпуск и недельную карту разрывов |
-| День 8 | [K10 · #12](https://github.com/kuv8lda/knowledgefactory/issues/12) | K09 | Доставлять один английский MP3 через Telegraph и Telegram без слепых повторов |
-| День 8 | [K11 · #13](https://github.com/kuv8lda/knowledgefactory/issues/13) | K02, K03 | Подготовить резервирование, мониторинг и изоляцию worker/bot |
-| День 9 | [K12 · #14](https://github.com/kuv8lda/knowledgefactory/issues/14) | K08, K10, K11 | Подключить единый kf run, CI и сквозную приёмку |
-| День 10 | [K13 · #15](https://github.com/kuv8lda/knowledgefactory/issues/15) | K12 | Оценить качество механизмов и выдать решение о выпуске Personal 1.0 |
-| После 1.0 | [F01 · #16](https://github.com/kuv8lda/knowledgefactory/issues/16) | — | Ускоренное исследование и карта незнания по теме |
-| После 1.0 | [F02 · #17](https://github.com/kuv8lda/knowledgefactory/issues/17) | — | PDI и адаптивный партнёр с приватной памятью |
-| После 1.0 | [F03 · #18](https://github.com/kuv8lda/knowledgefactory/issues/18) | — | Network и совместные исследования без доступа к дневникам |
+| Этап | Задача | Требует | Ожидаемый результат | Код и тесты · Standard |
+|---|---|---|---|---|
+| День 1 | [K01 · #3](https://github.com/kuv8lda/knowledgefactory/issues/3) | — | Зафиксировать исходную версию и воспроизводимую проверку в Docker | Sol Medium |
+| День 2 | [K02 · #4](https://github.com/kuv8lda/knowledgefactory/issues/4) | K01 | Соединить SQLite, очередной шаг и регулярный сбор A | Sol Medium |
+| День 2 | [K03 · #5](https://github.com/kuv8lda/knowledgefactory/issues/5) | K01 | Ограничить расходы и повторные внешние операции | Sol Medium |
+| День 3 | [K04 · #6](https://github.com/kuv8lda/knowledgefactory/issues/6) | K02, K03 | Quick layer и воспроизводимая первая волна B до 5 000 видео | Sol Medium |
+| День 4 | [K05 · #7](https://github.com/kuv8lda/knowledgefactory/issues/7) | K04 | Реализовать точный дедуп, embeddings и HDBSCAN до экстракции | Sol Medium |
+| День 4 | [K06 · #8](https://github.com/kuv8lda/knowledgefactory/issues/8) | K03 | Добавить OpenRouter Batch в LlmClient и безопасную сверку | Sol Medium |
+| День 5 | [K07 · #9](https://github.com/kuv8lda/knowledgefactory/issues/9) | K05, K06 | Извлекать механизмы и проверять каждую цитату по исходным cues | Astra Medium |
+| День 6 | [K08 · #10](https://github.com/kuv8lda/knowledgefactory/issues/10) | K07 | Проверить каждый вариант кластера и сохранить уникальные свидетельства | Astra Medium |
+| День 7 | [K09 · #11](https://github.com/kuv8lda/knowledgefactory/issues/11) | K08 | Собрать персональный выпуск и недельную карту разрывов | Sol Medium |
+| День 8 | [K10 · #12](https://github.com/kuv8lda/knowledgefactory/issues/12) | K09 | Доставлять один английский MP3 через Telegraph и Telegram без слепых повторов | Sol Medium |
+| День 8 | [K11 · #13](https://github.com/kuv8lda/knowledgefactory/issues/13) | K02, K03 | Подготовить резервирование, мониторинг и изоляцию worker/bot | Sol Medium |
+| День 9 | [K12 · #14](https://github.com/kuv8lda/knowledgefactory/issues/14) | K08, K10, K11 | Подключить единый kf run, CI и сквозную приёмку | Astra Medium |
+| День 10 | [K13 · #15](https://github.com/kuv8lda/knowledgefactory/issues/15) | K12 | Оценить качество механизмов и выдать решение о выпуске Personal 1.0 | Sol Medium |
+| После 1.0 | [F01 · #16](https://github.com/kuv8lda/knowledgefactory/issues/16) | — | Ускоренное исследование и карта незнания по теме | Astra Medium |
+| После 1.0 | [F02 · #17](https://github.com/kuv8lda/knowledgefactory/issues/17) | — | PDI и адаптивный партнёр с приватной памятью | Astra Medium |
+| После 1.0 | [F03 · #18](https://github.com/kuv8lda/knowledgefactory/issues/18) | — | Network и совместные исследования без доступа к дневникам | Sol Medium |
 
 ## Три ограничения, которые меняют план
 
