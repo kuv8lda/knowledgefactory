@@ -5,10 +5,10 @@
   "started_at_utc": "2026-12-18T06:03:16+00:00",
   "deadline_utc": "2026-12-28T06:03:16+00:00",
   "last_verified_code_sha": null,
-  "remote_checkpoint": "af20957c4b795a83cb7fd263213b8b2cfffb7e24",
-  "active_task": "K11",
-  "next_task": "K11",
-  "next_step": "Подготовить приватный SQLite Online Backup, блокировку отправок после restore, наблюдение и unit-файлы worker/bot.",
+  "remote_checkpoint": "646fca00d43a29a54d39c23f053197c86081c596",
+  "active_task": "K12",
+  "next_task": "K12",
+  "next_step": "Подключить единый SQLite kf run, сохранить явный legacy, добавить офлайн CI и пройти A–G с остановкой и повтором.",
   "external_run_authorized": false,
   "development_api_spend_usd": "0.00",
   "results": [
@@ -164,15 +164,21 @@
     {
       "id": "K11",
       "issue": 13,
-      "status": "WORKING",
-      "code_sha": null,
-      "checks": [],
-      "blockers": []
+      "status": "BLOCKED",
+      "code_sha": "646fca00d43a29a54d39c23f053197c86081c596",
+      "checks": [
+        "239 passed в Docker с --network=none, pytest 15,47 с; образ sha256:3b10bdc5810f26c6c567df83da5cd8cbec623441ae114c2db2e9d4eaaabf8307; mounts src, tests, config кандидата. Ruff format прошёл, Ruff check 117 исходных замечаний, mypy 38 файлов без ошибок.",
+        "SQLite Online Backup одновременно с записью; сжатая копия 0600, каталог 0700, SHA, целостность и FK, отдельное восстановление, совпадение счётчиков, блокировка POST после restore. Испорченный архив отвергнут, локальные ключи исключены, отправитель получил только имитированный зашифрованный файл.",
+        "Синтетическое 95% заполнение блокирует backup. Алерты видят диск, crash loop, отсутствие прогресса, retries, auth, неизвестный POST и бюджет. Повтор после потери уведомления подавлен. Сигнал убийства дочернего процесса отклоняет даже частичный валидный VTT."
+      ],
+      "blockers": [
+        "A16–A18 требуют PID 1 systemd, делегированный cgroup, реальные лимиты и swap. Пики отдельных unit, ротация/60 дней, ежедневный запуск резервирования и VPS без тестовой имитации остаются открыты."
+      ]
     },
     {
       "id": "K12",
       "issue": 14,
-      "status": "TODO",
+      "status": "WORKING",
       "code_sha": null,
       "checks": [],
       "blockers": []
