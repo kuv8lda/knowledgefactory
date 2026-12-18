@@ -23,4 +23,11 @@ run python -m pytest -q || status=1
 run ruff check src tests || status=1
 run ruff format --check src tests || status=1
 run mypy src || status=1
+
+# Smoke-test the installed wheel without a source tree on sys.path or a writable root.
+script_dir=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+docker run --rm --pull=never --memory=2g --cpus=1 --memory-swap=6g --network=none \
+  --read-only --user 65534:65534 --cap-drop=ALL --security-opt=no-new-privileges \
+  --tmpfs /tmp:rw,nosuid,nodev,noexec,size=64m,mode=1777 -i "${image}" python -I - \
+  < "${script_dir}/check_vps_stage.py" || status=1
 exit "${status}"
