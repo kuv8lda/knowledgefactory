@@ -151,8 +151,49 @@ _SCHEMA_V5 = (
     )
     """,
 )
-_MIGRATIONS = {1: _SCHEMA_V2, 2: OPERATIONS_SCHEMA, 3: _SCHEMA_V4, 4: _SCHEMA_V5, 5: BATCH_SCHEMA}
-_SCHEMA_VERSION = 6
+_SCHEMA_V7 = (
+    """
+    CREATE TABLE extraction_fragments (
+        video_id TEXT NOT NULL REFERENCES queue(video_id),
+        revision TEXT NOT NULL,
+        version TEXT NOT NULL,
+        stage TEXT NOT NULL CHECK(stage IN ('extract','delta')),
+        ordinal INTEGER NOT NULL,
+        status TEXT NOT NULL CHECK(status IN ('saved','failed_raw')),
+        accepted INTEGER NOT NULL,
+        rejected INTEGER NOT NULL,
+        receipt_id TEXT REFERENCES operations(receipt_id),
+        saved_at REAL NOT NULL,
+        PRIMARY KEY(video_id, revision, version, stage, ordinal)
+    )
+    """,
+    """
+    CREATE TABLE evidence_proofs (
+        mechanism_id TEXT NOT NULL,
+        video_id TEXT NOT NULL,
+        revision TEXT NOT NULL,
+        first_cue INTEGER NOT NULL,
+        quote TEXT NOT NULL,
+        last_cue INTEGER NOT NULL CHECK(last_cue >= first_cue),
+        similarity REAL NOT NULL CHECK(similarity BETWEEN 0.85 AND 1.0),
+        algorithm TEXT NOT NULL,
+        checked_at REAL NOT NULL,
+        PRIMARY KEY(mechanism_id, video_id, revision, first_cue, quote),
+        FOREIGN KEY(mechanism_id, video_id, revision, first_cue, quote)
+            REFERENCES evidence(mechanism_id, video_id, transcript_sha256, cue_index, quote),
+        FOREIGN KEY(video_id, revision, last_cue) REFERENCES cues(video_id, transcript_sha256, cue_index)
+    )
+    """,
+)
+_MIGRATIONS = {
+    1: _SCHEMA_V2,
+    2: OPERATIONS_SCHEMA,
+    3: _SCHEMA_V4,
+    4: _SCHEMA_V5,
+    5: BATCH_SCHEMA,
+    6: _SCHEMA_V7,
+}
+_SCHEMA_VERSION = 7
 _NEXT = {
     "pending": "fetched",
     "fetched": "quick_done",
@@ -445,6 +486,12 @@ class SQLiteStore:
         if row is None:
             raise LostLeaseError("step lease expired or superseded")
         return cast(sqlite3.Row, row)
+
+    def require_lease(self, claim: Claim) -> None:
+        """Fence a compound result written in the caller's immediate transaction."""
+        if not self.connection.in_transaction:
+            raise RuntimeError("lease validation requires an active write transaction")
+        self._require_lease(claim, time.time())
 
     def checkpoint(
         self, claim: Claim, status: str, payload: dict[str, Any], *, now: float | None = None
