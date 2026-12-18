@@ -12,6 +12,8 @@ from pathlib import Path
 from types import TracebackType
 from typing import Any, Self, cast
 
+from .operations import OPERATIONS_SCHEMA
+
 _SCHEMA = """
 CREATE TABLE queue (
     video_id TEXT PRIMARY KEY,
@@ -93,7 +95,7 @@ _SCHEMA_V2 = (
       AND NOT EXISTS (SELECT 1 FROM cues WHERE cues.video_id=queue.video_id)
     """,
 )
-_SCHEMA_VERSION = 2
+_SCHEMA_VERSION = 3
 _NEXT = {
     "pending": "fetched",
     "fetched": "quick_done",
@@ -154,11 +156,11 @@ class SQLiteStore:
                 table = self.connection.execute(
                     "SELECT 1 FROM sqlite_schema WHERE name='queue' AND type='table'"
                 ).fetchone()
-                if version not in (1, _SCHEMA_VERSION) or table is None:
+                if version not in (1, 2, _SCHEMA_VERSION) or table is None:
                     raise ValueError("unsupported queue schema")
                 self.connection.execute("BEGIN")
                 return self
-            if version not in (0, 1, _SCHEMA_VERSION):
+            if version not in (0, 1, 2, _SCHEMA_VERSION):
                 raise ValueError(f"unsupported SQLite schema version: {version}")
             self.connection.execute("PRAGMA foreign_keys=ON")
             for attempt in range(4):
@@ -181,6 +183,10 @@ class SQLiteStore:
                 version = 1
             if version == 1:
                 for statement in _SCHEMA_V2:
+                    self.connection.execute(statement)
+                version = 2
+            if version == 2:
+                for statement in OPERATIONS_SCHEMA:
                     self.connection.execute(statement)
                 self.connection.execute(f"PRAGMA user_version={_SCHEMA_VERSION}")
             elif version != _SCHEMA_VERSION:
