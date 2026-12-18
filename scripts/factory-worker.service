@@ -22,6 +22,7 @@ CPUQuota=100%
 UMask=0077
 NoNewPrivileges=yes
 ProtectSystem=strict
+PrivateTmp=yes
 ReadWritePaths=/var/lib/knowledge-factory
 
 [Install]

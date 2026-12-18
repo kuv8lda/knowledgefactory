@@ -8,8 +8,8 @@ import logging
 import math
 import os
 import re
-import shutil
 import subprocess
+import sys
 import tempfile
 import time
 from collections.abc import Callable, Iterable, Iterator
@@ -63,7 +63,22 @@ def extract_video_id(url: str) -> str:
 
 
 def _proxy_env(settings: AppSettings) -> dict[str, str]:
-    env = os.environ.copy()
+    # The downloader does not need worker secrets or Python import overrides.
+    permitted = {
+        "PATH",
+        "LANG",
+        "LC_ALL",
+        "TMPDIR",
+        "SSL_CERT_FILE",
+        "REQUESTS_CA_BUNDLE",
+        "HTTP_PROXY",
+        "HTTPS_PROXY",
+        "NO_PROXY",
+        "http_proxy",
+        "https_proxy",
+        "no_proxy",
+    }
+    env = {name: value for name, value in os.environ.items() if name in permitted}
     if settings.https_proxy:
         env.setdefault("HTTPS_PROXY", settings.https_proxy)
     if settings.http_proxy:
@@ -71,16 +86,19 @@ def _proxy_env(settings: AppSettings) -> dict[str, str]:
     return env
 
 
-def _yt_dlp_exe() -> str:
-    exe = shutil.which("yt-dlp")
-    if not exe:
-        logger.warning("yt-dlp не найден в PATH; пробуем просто 'yt-dlp'")
-        return "yt-dlp"
-    return exe
-
-
 def _yt_dlp_base_args(settings: AppSettings) -> list[str]:
-    args = [_yt_dlp_exe(), "--no-warnings", "--js-runtimes", "deno"]
+    args = [
+        sys.executable,
+        "-I",
+        "-m",
+        "yt_dlp",
+        "--ignore-config",
+        "--no-plugin-dirs",
+        "--no-cache-dir",
+        "--no-warnings",
+        "--js-runtimes",
+        "deno",
+    ]
     # Пауза между запросами к YouTube — без неё VPS-адрес быстро ловит
     # "rate-limited for up to an hour" уже на паре сотен последовательных запросов
     # (сканирование каналов + метаданные видео), даже без параллелизма.
@@ -120,17 +138,11 @@ def _yt_dlp_base_args_with_cookies_attempts(settings: AppSettings) -> list[list[
     if not cfg_path.is_absolute():
         cfg_path = _paths.project_root() / cfg_path
     if legacy_cookies.exists() and str(legacy_cookies.resolve()) != str(cfg_path.resolve()):
-        sleep_s = getattr(settings.processing, "yt_dlp_sleep_requests_s", 2.0)
-        alt = [
-            _yt_dlp_exe(),
-            "--no-warnings",
-            "--js-runtimes",
-            "deno",
-            "--sleep-requests",
-            str(sleep_s),
-            "--cookies",
-            str(legacy_cookies),
-        ]
+        alt = base1.copy()
+        if "--cookies" in alt:
+            alt[alt.index("--cookies") + 1] = str(legacy_cookies)
+        else:
+            alt.extend(["--cookies", str(legacy_cookies)])
         attempts.append(alt)
     #  Дедуп по строковому представлению
     seen: set[str] = set()

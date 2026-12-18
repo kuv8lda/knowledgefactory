@@ -27,13 +27,13 @@ def _make_entry(
     )
 
 
-def test_build_digest_sorted_desc() -> None:
+def test_build_digest_sorted_desc(tmp_path: Path) -> None:
     v1 = _make_entry("https://a/v1", "2026-09-17")
     v2 = _make_entry("https://a/v2", "2026-09-19")
     v3 = _make_entry("https://a/v3", "2026-09-18")
     entries = [v1, v2, v3]
 
-    digests_dir = Path("/tmp")
+    digests_dir = tmp_path
     day = date(2026, 9, 19)
     path = merge_and_write_digest(entries, day=day, digests_dir=digests_dir)
     try:
@@ -48,10 +48,10 @@ def test_build_digest_sorted_desc() -> None:
         path.unlink(missing_ok=True)
 
 
-def test_build_digest_header() -> None:
+def test_build_digest_header(tmp_path: Path) -> None:
     v1 = _make_entry("https://a/v1", "2026-09-19")
     day = date(2026, 9, 19)
-    tmp = Path("/tmp")
+    tmp = tmp_path
     path = merge_and_write_digest([v1], day=day, digests_dir=tmp)
     try:
         text = path.read_text(encoding="utf-8")
@@ -60,10 +60,10 @@ def test_build_digest_header() -> None:
         path.unlink(missing_ok=True)
 
 
-def test_build_digest_url_lines() -> None:
+def test_build_digest_url_lines(tmp_path: Path) -> None:
     urls = ["https://a/1", "https://a/2", "https://a/3"]
     entries = [_make_entry(u, "2026-09-19") for u in urls]
-    tmp = Path("/tmp")
+    tmp = tmp_path
     day = date(2026, 9, 19)
     path = merge_and_write_digest(entries, day=day, digests_dir=tmp)
     try:
@@ -74,9 +74,9 @@ def test_build_digest_url_lines() -> None:
         path.unlink(missing_ok=True)
 
 
-def test_build_digest_tags_line() -> None:
+def test_build_digest_tags_line(tmp_path: Path) -> None:
     e = _make_entry("https://a/1", "2026-09-19", tags=["tag1", "tag2"])
-    tmp = Path("/tmp")
+    tmp = tmp_path
     day = date(2026, 9, 19)
     path = merge_and_write_digest([e], day=day, digests_dir=tmp)
     try:

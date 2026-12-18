@@ -16,7 +16,7 @@ from typing import TYPE_CHECKING, Literal
 from zoneinfo import ZoneInfo
 
 import httpx
-from pydantic import Field, SecretStr
+from pydantic import Field, SecretStr, model_validator
 
 from ..core import paths
 from ..core.llm import BatchChat, LlmClient, ManagedChat
@@ -84,6 +84,22 @@ class PersonalPlan(StrictModel):
     tts_voice: str = ""
     tts_speed: float | None = Field(default=None, ge=0.25, le=4, allow_inf_nan=False)
     telegraph_token: SecretStr = SecretStr("")
+
+    @model_validator(mode="after")
+    def explicit_budgets(self) -> PersonalPlan:
+        # Persisted allocations track prior spending. They are not permission for a new plan.
+        limit = (
+            self.archive_budget_usd
+            if self.processing_budget == "archive"
+            else self.monthly_budget_usd
+        )
+        if self.prices.keys() - {"tts"} and limit is None:
+            raise ValueError("processing requires its explicit budget")
+        if self.delivery and self.monthly_budget_usd is None:
+            raise ValueError("delivery requires an explicit monthly budget")
+        if self.daily_reserve_usd > (self.monthly_budget_usd or 0):
+            raise ValueError("daily reserve exceeds monthly budget")
+        return self
 
 
 def load_plan(path: Path) -> PersonalPlan:

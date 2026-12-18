@@ -878,10 +878,8 @@ def main(argv: list[str] | None = None) -> int:
         print("\nПрервано пользователем", file=sys.stderr)
         return 130
     except Exception as e:
-        import traceback
-
-        traceback.print_exc()
-        print(f"FATAL: {e}", file=sys.stderr)
+        # Provider and configuration exceptions can include credentials or private input.
+        print(f"FATAL: {args.command} failed ({type(e).__name__})", file=sys.stderr)
         return 1
 
 

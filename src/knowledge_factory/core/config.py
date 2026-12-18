@@ -119,7 +119,7 @@ class AppSettings(BaseSettings):
     model_config = SettingsConfigDict(
         env_prefix="KF_",
         env_nested_delimiter=None,
-        env_file=str(_paths.config_local_dir() / ".env"),
+        env_file=str(_paths.get_home(create=False) / "config.local" / ".env"),
         env_file_encoding="utf-8",
         extra="ignore",
         validate_assignment=True,
