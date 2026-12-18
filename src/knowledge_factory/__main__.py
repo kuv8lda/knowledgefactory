@@ -130,6 +130,8 @@ def _cmd_queue_status(args: argparse.Namespace) -> int:
     print(f"retries: {summary['retries']}")
     print(f"active_leases: {summary['active_leases']}")
     print(f"expired_leases: {summary['expired_leases']}")
+    for reason, count in summary["skips"].items():
+        print(f"skipped {reason}: {count}")
     print(
         f"external_states: {json.dumps(summary['external_states'], ensure_ascii=False, sort_keys=True)}"
     )
@@ -248,18 +250,9 @@ def _iter_videos_for_run(
 ) -> Any:
     """Yield legacy candidates, or durably complete one queue fetch step at a time."""
     if queue is not None:
-        import hashlib
-        from dataclasses import asdict
         from uuid import uuid4
 
-        from .core.sqlite_store import LostLeaseError
-        from .ingest.manifest import channel_fingerprint, scan_channel_inventory
-        from .ingest.youtube import (
-            VideoCandidate,
-            fetch_cued_transcript,
-            get_video_metadata,
-            iter_manual_videos,
-        )
+        from .ingest.queue_worker import collect_queue_sources, fetch_queue_step
 
         if limit is not None and limit < 0:
             raise ValueError("limit must be nonnegative")
@@ -267,35 +260,7 @@ def _iter_videos_for_run(
             return
         if scan_window is not None and scan_window <= 0:
             raise ValueError("scan_window must be positive")
-        # Do not import legacy processed annotations or untimed transcript files.
-        for candidate in iter_manual_videos(settings):
-            queue.enqueue(candidate.video_id, channel=candidate.source_channel)
-        channels = settings.load_sources_yaml().youtube_channels
-        channel_limit = settings.processing.max_channels_per_run
-        if channel_limit is not None:
-            channels = channels[:channel_limit]
-        for channel in channels:
-            with scan_channel_inventory(
-                channel, queue.path.parent / "channel-scans", window_size=scan_window
-            ) as scan:
-                if scan.is_complete:
-                    from itertools import chain
-
-                    ids = iter(scan.video_ids)
-                    first_id = next(ids, None)
-                    queue.checkpoint_channel_scan(
-                        channel,
-                        channel_fingerprint(channel),
-                        chain(() if first_id is None else (first_id,), ids),
-                        complete=True,
-                        cursor=first_id,
-                    )
-                else:
-                    # A window/error may enqueue valid IDs but cannot touch any watermark.
-                    for video_id in scan.video_ids:
-                        queue.enqueue(video_id, channel=channel)
-                if scan.error:
-                    print(f"[SCAN incomplete] {channel}: {scan.error}", file=sys.stderr)
+        collect_queue_sources(settings, queue, scan_window)
         owner = f"fetch-{uuid4().hex}"
         attempts = 0
         while limit is None or attempts < limit:
@@ -303,42 +268,9 @@ def _iter_videos_for_run(
             if claim is None:
                 break
             attempts += 1
-            item = queue.get(claim.video_id)
-            candidate = VideoCandidate(
-                item["url"],
-                claim.video_id,
-                "channel" if item["source_channel"] else "manual",
-                item["source_channel"],
-            )
-            try:
-                metadata = get_video_metadata(candidate.url, settings)
-                if metadata is None:
-                    raise RuntimeError("video metadata unavailable")
-                fetched = fetch_cued_transcript(candidate.url, settings)
-                transcript_status = fetched.status
-                payload = {
-                    "transcript_status": transcript_status,
-                    "error_class": fetched.error_class,
-                    "partial_success": fetched.partial_success,
-                    "transcript_sha256": hashlib.sha256(fetched.raw.encode("utf-8")).hexdigest(),
-                    "raw_subtitles": fetched.raw,
-                    "subtitle_format": fetched.format,
-                    "metadata": {
-                        **asdict(metadata),
-                        "published_at": (
-                            metadata.published_at.isoformat() if metadata.published_at else None
-                        ),
-                    },
-                }
-                queue.checkpoint_fetch(claim, payload, [asdict(cue) for cue in fetched.cues])
-                # Never keep the transcript alive across iterator/step boundaries.
-                del fetched, payload
-            except LostLeaseError:
-                raise
-            except Exception as error:
-                queue.retry(claim, str(error), error_class=getattr(error, "error_class", "unknown"))
-                continue
-            yield candidate, metadata, transcript_status
+            result = fetch_queue_step(settings, queue, claim)
+            if result is not None:
+                yield result
         return
 
     from .ingest.youtube import (
@@ -659,9 +591,12 @@ def _cmd_run(args: argparse.Namespace) -> int:
     if getattr(args, "fetch_only", False):
         from .core.sqlite_store import SQLiteStore
 
+        window = args.scan_window
+        if window is None and not args.full_inventory:
+            window = settings.processing.scan_window
         with SQLiteStore(_paths.state_dir() / "queue.sqlite3") as queue:
             for candidate, _, status in _iter_videos_for_run(
-                settings, limit=limit, queue=queue, scan_window=getattr(args, "scan_window", None)
+                settings, limit=limit, queue=queue, scan_window=window
             ):
                 print(f"[FETCH {status}] {candidate.video_id}")
         return 0
@@ -713,11 +648,12 @@ def _build_parser() -> argparse.ArgumentParser:
     sp.add_argument(
         "--limit", type=int, default=None, help="Ограничить количество обрабатываемых видео"
     )
-    sp.add_argument(
-        "--scan-window",
-        type=int,
-        default=None,
-        help="Fetch-only channel scan window; omitted means a full inventory",
+    inventory = sp.add_mutually_exclusive_group()
+    inventory.add_argument("--scan-window", type=int, help="Fetch-only channel scan window")
+    inventory.add_argument(
+        "--full-inventory",
+        action="store_true",
+        help="Explicitly scan the complete channel inventory",
     )
     sp.add_argument(
         "--fetch-only",

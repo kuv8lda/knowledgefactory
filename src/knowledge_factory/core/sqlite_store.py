@@ -69,6 +69,31 @@ CREATE TABLE evidence (
         REFERENCES cues(video_id, transcript_sha256, cue_index)
 );
 """
+_SCHEMA_V2 = (
+    "ALTER TABLE queue ADD COLUMN skip_reason TEXT CHECK(skip_reason = 'no_subs')",
+    """
+    CREATE TABLE transcripts (
+        video_id TEXT NOT NULL REFERENCES queue(video_id),
+        transcript_sha256 TEXT NOT NULL,
+        format TEXT,
+        raw_subtitles TEXT NOT NULL,
+        PRIMARY KEY(video_id, transcript_sha256)
+    )
+    """,
+    """
+    INSERT INTO transcripts(video_id, transcript_sha256, format, raw_subtitles)
+    SELECT video_id, payload_json ->> '$.transcript_sha256',
+           payload_json ->> '$.subtitle_format', payload_json ->> '$.raw_subtitles'
+    FROM queue WHERE json_type(payload_json, '$.transcript_sha256') = 'text'
+                AND json_type(payload_json, '$.raw_subtitles') = 'text'
+    """,
+    """
+    UPDATE queue SET skip_reason='no_subs'
+    WHERE status='fetched' AND payload_json ->> '$.transcript_status' = 'no_subs'
+      AND NOT EXISTS (SELECT 1 FROM cues WHERE cues.video_id=queue.video_id)
+    """,
+)
+_SCHEMA_VERSION = 2
 _NEXT = {
     "pending": "fetched",
     "fetched": "quick_done",
@@ -129,11 +154,11 @@ class SQLiteStore:
                 table = self.connection.execute(
                     "SELECT 1 FROM sqlite_schema WHERE name='queue' AND type='table'"
                 ).fetchone()
-                if version != 1 or table is None:
+                if version not in (1, _SCHEMA_VERSION) or table is None:
                     raise ValueError("unsupported queue schema")
                 self.connection.execute("BEGIN")
                 return self
-            if version not in (0, 1):
+            if version not in (0, 1, _SCHEMA_VERSION):
                 raise ValueError(f"unsupported SQLite schema version: {version}")
             self.connection.execute("PRAGMA foreign_keys=ON")
             for attempt in range(4):
@@ -153,8 +178,12 @@ class SQLiteStore:
                 for statement in _SCHEMA.split(";"):
                     if statement.strip():
                         self.connection.execute(statement)
-                self.connection.execute("PRAGMA user_version=1")
-            elif version != 1:
+                version = 1
+            if version == 1:
+                for statement in _SCHEMA_V2:
+                    self.connection.execute(statement)
+                self.connection.execute(f"PRAGMA user_version={_SCHEMA_VERSION}")
+            elif version != _SCHEMA_VERSION:
                 raise ValueError(f"unsupported SQLite schema version: {version}")
             self.connection.commit()
         except BaseException:
@@ -272,11 +301,21 @@ class SQLiteStore:
         retries = int(
             self.connection.execute("SELECT coalesce(sum(retries), 0) FROM queue").fetchone()[0]
         )
+        skips = {}
+        if self.connection.execute("PRAGMA user_version").fetchone()[0] >= 2:
+            skips = {
+                str(row["skip_reason"]): int(row["count"])
+                for row in self.connection.execute(
+                    "SELECT skip_reason, count(*) AS count FROM queue "
+                    "WHERE skip_reason IS NOT NULL GROUP BY skip_reason"
+                )
+            }
         return {
             "total": self.count(),
             "by_status": by_status,
             "errors": errors,
             "retries": retries,
+            "skips": skips,
             "active_leases": active_leases,
             "expired_leases": expired_leases,
             "external_states": {
@@ -319,6 +358,7 @@ class SQLiteStore:
                 return None
             row = self.connection.execute(
                 "SELECT * FROM queue WHERE status NOT IN ('done','failed') "
+                "AND skip_reason IS NULL "
                 "AND next_attempt_at<=? AND (lease_until IS NULL OR lease_until<=?) "
                 "AND external_state='none' AND (? IS NULL OR status=?) ORDER BY rowid LIMIT 1",
                 (now, now, status, status),
@@ -347,13 +387,18 @@ class SQLiteStore:
     def checkpoint(
         self, claim: Claim, status: str, payload: dict[str, Any], *, now: float | None = None
     ) -> None:
-        encoded = json.dumps(payload, ensure_ascii=False, allow_nan=False)
         with self.connection:
             self.connection.execute("BEGIN IMMEDIATE")
             now = time.time() if now is None else now
-            self._require_lease(claim, now)
+            row = self._require_lease(claim, now)
             if _NEXT.get(claim.status) != status:
                 raise ValueError("checkpoint must advance exactly one queue step")
+            previous = json.loads(row["payload_json"])
+            saved = dict(payload)
+            for key in ("transcript_sha256", "transcript_status", "metadata"):
+                if key in previous:
+                    saved[key] = previous[key]
+            encoded = json.dumps(saved, ensure_ascii=False, allow_nan=False)
             self.connection.execute(
                 "UPDATE queue SET status=?,payload_json=?,lease_owner=NULL,lease_until=NULL,"
                 "retries=0,next_attempt_at=0,last_error=NULL WHERE video_id=?",
@@ -369,13 +414,31 @@ class SQLiteStore:
         now: float | None = None,
     ) -> None:
         """Commit cues and fetch checkpoint together, fenced by the step lease."""
-        encoded = json.dumps(payload, ensure_ascii=False, allow_nan=False)
+        saved = dict(payload)
+        raw = saved.pop("raw_subtitles", None)
+        encoded = json.dumps(saved, ensure_ascii=False, allow_nan=False)
         with self.connection:
             self.connection.execute("BEGIN IMMEDIATE")
             now = time.time() if now is None else now
             self._require_lease(claim, now)
             if claim.status != "pending":
                 raise ValueError("fetch checkpoint requires pending status")
+            skip_reason = None
+            if payload.get("transcript_status") == "no_subs":
+                if cues:
+                    raise ValueError("a subtitle skip cannot contain cues")
+                skip_reason = "no_subs"
+            if raw is not None:
+                self.connection.execute(
+                    "INSERT INTO transcripts(video_id,transcript_sha256,format,raw_subtitles) "
+                    "VALUES (?,?,?,?)",
+                    (
+                        claim.video_id,
+                        payload["transcript_sha256"],
+                        payload.get("subtitle_format"),
+                        raw,
+                    ),
+                )
             for cue in cues:
                 self.connection.execute(
                     "INSERT INTO cues(video_id,transcript_sha256,cue_index,start_sec,end_sec,text) "
@@ -391,9 +454,16 @@ class SQLiteStore:
                 )
             self.connection.execute(
                 "UPDATE queue SET status='fetched',payload_json=?,lease_owner=NULL,lease_until=NULL,"
-                "retries=0,next_attempt_at=0,last_error=NULL WHERE video_id=?",
-                (encoded, claim.video_id),
+                "retries=0,next_attempt_at=0,last_error=NULL,skip_reason=? WHERE video_id=?",
+                (encoded, skip_reason, claim.video_id),
             )
+
+    def load_transcript(self, video_id: str, revision: str) -> dict[str, Any] | None:
+        row = self.connection.execute(
+            "SELECT format, raw_subtitles FROM transcripts WHERE video_id=? AND transcript_sha256=?",
+            (video_id, revision),
+        ).fetchone()
+        return dict(row) if row is not None else None
 
     def load_cues(self, video_id: str) -> list[dict[str, Any]]:
         """Load the checkpoint's transcript revision, not an arbitrary saved revision."""
