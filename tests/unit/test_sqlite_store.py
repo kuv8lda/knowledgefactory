@@ -47,7 +47,7 @@ def test_channel_scan_checkpoint_survives_reopen(tmp_path: Path) -> None:
             "last_complete_at": 100,
         }
         assert db.get_channel_watermark("other", "fp1") is None
-        assert db.connection.execute("PRAGMA user_version").fetchone()[0] == 3
+        assert db.connection.execute("PRAGMA user_version").fetchone()[0] == 4
 
 
 def test_incomplete_channel_scan_preserves_complete_marker(tmp_path: Path) -> None:
@@ -178,7 +178,7 @@ def test_five_tables_and_reopen_preserve_work(tmp_path: Path) -> None:
     with closing(sqlite3.connect(path)) as conn, conn:
         tables = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
         assert {"queue", "channel_watermarks", "cues", "mechanisms", "evidence"} <= tables
-        assert conn.execute("PRAGMA user_version").fetchone()[0] == 3
+        assert conn.execute("PRAGMA user_version").fetchone()[0] == 4
 
 
 def test_checkpoint_releases_lease_after_one_step(tmp_path: Path) -> None:
@@ -409,7 +409,7 @@ def test_v1_migrations_keep_evidence_leases_triggers_and_raw_transcripts(tmp_pat
         )
 
     with store(path) as db:
-        assert db.connection.execute("PRAGMA user_version").fetchone()[0] == 3
+        assert db.connection.execute("PRAGMA user_version").fetchone()[0] == 4
         assert db.connection.execute("PRAGMA foreign_key_check").fetchall() == []
         assert db.connection.execute("SELECT quote FROM evidence").fetchone()[0] == "quote"
         assert db.get("abcdefghijk")["lease_token"] == 7

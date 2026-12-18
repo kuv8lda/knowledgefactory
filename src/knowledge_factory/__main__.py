@@ -617,6 +617,18 @@ def _cmd_test(args: argparse.Namespace) -> int:
     return _run_pipeline_full(settings, dry_run=True, limit=limit)
 
 
+def _cmd_wave(args: argparse.Namespace) -> int:
+    from dataclasses import asdict
+
+    from .core.sqlite_store import SQLiteStore
+    from .pipeline.waves import freeze_wave
+
+    with SQLiteStore(_paths.state_dir() / "queue.sqlite3") as queue:
+        summary = freeze_wave(queue, args.wave_id, seed=args.seed, size=args.capacity)
+    print(json.dumps(asdict(summary), sort_keys=True))
+    return 0
+
+
 def _cmd_mark_sent(args: argparse.Namespace) -> int:
     from .core.config import get_settings
 
@@ -673,6 +685,12 @@ def _build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--database", help="Путь к queue.sqlite3")
     sp.add_argument("--json", action="store_true", help="Вывести машиночитаемый JSON")
     sp.set_defaults(func=_cmd_queue_status)
+
+    sp = sub.add_parser("wave", help="Freeze a selection from completed Quick annotations")
+    sp.add_argument("wave_id")
+    sp.add_argument("--seed", required=True)
+    sp.add_argument("--capacity", type=int, default=5000)
+    sp.set_defaults(func=_cmd_wave)
 
     sp = sub.add_parser("config", help="Вывести текущую конфигурацию")
     sp.set_defaults(func=_cmd_config)

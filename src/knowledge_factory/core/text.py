@@ -161,15 +161,23 @@ def smart_truncate(
     - Длинное — до max_chars.
     - min_chars — минимальная длина для коротких видео.
     """
-    n = len(text)
-    if n <= max_chars:
-        return text
+    spans = smart_truncate_spans(
+        len(text), min_chars=min_chars, max_chars=max_chars, head_pct=head_pct, tail_pct=tail_pct
+    )
+    return "\n\n[... middle omitted ...]\n\n".join(text[start:end] for start, end in spans)
 
+
+def smart_truncate_spans(
+    length: int, *, min_chars: int, max_chars: int, head_pct: float, tail_pct: float
+) -> tuple[tuple[int, int], ...]:
+    """Return original character ranges used by the head/tail preview."""
+    if length <= max_chars:
+        return ((0, length),)
     effective_min = min(min_chars, max_chars)
 
     total_pct = head_pct + tail_pct
     if total_pct <= 0:
-        return text[:max_chars]
+        return ((0, max_chars),)
     head = int(max_chars * head_pct / total_pct)
     tail = max_chars - head
 
@@ -185,7 +193,7 @@ def smart_truncate(
         head = int(head * max_chars / total)
         tail = max_chars - head
 
-    return text[:head] + "\n\n[... middle omitted ...]\n\n" + (text[-tail:] if tail else "")
+    return (0, head), (length - tail, length)
 
 
 def _normalize_tags(raw: Any) -> list[str]:

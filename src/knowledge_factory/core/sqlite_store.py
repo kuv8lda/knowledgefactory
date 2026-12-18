@@ -95,7 +95,30 @@ _SCHEMA_V2 = (
       AND NOT EXISTS (SELECT 1 FROM cues WHERE cues.video_id=queue.video_id)
     """,
 )
-_SCHEMA_VERSION = 3
+_SCHEMA_V4 = (
+    """
+    CREATE TABLE waves (
+        wave_id TEXT PRIMARY KEY,
+        rules_json TEXT NOT NULL
+    )
+    """,
+    """
+    CREATE TABLE wave_candidates (
+        wave_id TEXT NOT NULL REFERENCES waves(wave_id),
+        text_sha256 TEXT NOT NULL,
+        video_id TEXT NOT NULL REFERENCES queue(video_id),
+        domain TEXT NOT NULL,
+        relevance INTEGER NOT NULL,
+        rank INTEGER NOT NULL,
+        reason TEXT NOT NULL,
+        selected INTEGER NOT NULL CHECK(selected IN (0,1)),
+        PRIMARY KEY(wave_id, text_sha256),
+        UNIQUE(wave_id, rank)
+    )
+    """,
+    "CREATE INDEX selected_wave_text ON wave_candidates(text_sha256) WHERE selected=1",
+)
+_SCHEMA_VERSION = 4
 _NEXT = {
     "pending": "fetched",
     "fetched": "quick_done",
@@ -156,11 +179,11 @@ class SQLiteStore:
                 table = self.connection.execute(
                     "SELECT 1 FROM sqlite_schema WHERE name='queue' AND type='table'"
                 ).fetchone()
-                if version not in (1, 2, _SCHEMA_VERSION) or table is None:
+                if not 1 <= version <= _SCHEMA_VERSION or table is None:
                     raise ValueError("unsupported queue schema")
                 self.connection.execute("BEGIN")
                 return self
-            if version not in (0, 1, 2, _SCHEMA_VERSION):
+            if not 0 <= version <= _SCHEMA_VERSION:
                 raise ValueError(f"unsupported SQLite schema version: {version}")
             self.connection.execute("PRAGMA foreign_keys=ON")
             for attempt in range(4):
@@ -187,6 +210,10 @@ class SQLiteStore:
                 version = 2
             if version == 2:
                 for statement in OPERATIONS_SCHEMA:
+                    self.connection.execute(statement)
+                version = 3
+            if version == 3:
+                for statement in _SCHEMA_V4:
                     self.connection.execute(statement)
                 self.connection.execute(f"PRAGMA user_version={_SCHEMA_VERSION}")
             elif version != _SCHEMA_VERSION:
@@ -401,7 +428,7 @@ class SQLiteStore:
                 raise ValueError("checkpoint must advance exactly one queue step")
             previous = json.loads(row["payload_json"])
             saved = dict(payload)
-            for key in ("transcript_sha256", "transcript_status", "metadata"):
+            for key in ("transcript_sha256", "transcript_status", "metadata", "quick"):
                 if key in previous:
                     saved[key] = previous[key]
             encoded = json.dumps(saved, ensure_ascii=False, allow_nan=False)
@@ -484,6 +511,19 @@ class SQLiteStore:
                 (video_id, revision),
             )
         ]
+
+    def release(self, claim: Claim, *, delay_seconds: float, now: float | None = None) -> None:
+        """Defer a step whose dependency is blocked without consuming another attempt."""
+        if delay_seconds < 0:
+            raise ValueError("delay must be nonnegative")
+        with self.connection:
+            self.connection.execute("BEGIN IMMEDIATE")
+            now = time.time() if now is None else now
+            self._require_lease(claim, now)
+            self.connection.execute(
+                "UPDATE queue SET lease_owner=NULL,lease_until=NULL,next_attempt_at=? WHERE video_id=?",
+                (now + delay_seconds, claim.video_id),
+            )
 
     def retry(
         self,
