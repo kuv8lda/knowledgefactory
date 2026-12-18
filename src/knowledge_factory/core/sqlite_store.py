@@ -185,6 +185,46 @@ _SCHEMA_V7 = (
     )
     """,
 )
+_SCHEMA_V8 = (
+    """
+    CREATE TABLE delta_context (
+        video_id TEXT NOT NULL REFERENCES queue(video_id),
+        revision TEXT NOT NULL,
+        version TEXT NOT NULL,
+        ordinal INTEGER NOT NULL,
+        context_json TEXT NOT NULL,
+        PRIMARY KEY(video_id, revision, version, ordinal)
+    )
+    """,
+    """
+    CREATE TABLE delta_decisions (
+        video_id TEXT NOT NULL,
+        revision TEXT NOT NULL,
+        version TEXT NOT NULL,
+        ordinal INTEGER NOT NULL,
+        decision_index INTEGER NOT NULL,
+        kind TEXT NOT NULL CHECK(kind IN ('NO','new_evidence','new_mechanism','unresolved')),
+        mechanism_id TEXT REFERENCES mechanisms(id),
+        PRIMARY KEY(video_id, revision, version, ordinal, decision_index),
+        FOREIGN KEY(video_id, revision, version, ordinal)
+            REFERENCES delta_context(video_id, revision, version, ordinal)
+    )
+    """,
+    """
+    CREATE TABLE evidence_context (
+        mechanism_id TEXT NOT NULL,
+        video_id TEXT NOT NULL,
+        revision TEXT NOT NULL,
+        first_cue INTEGER NOT NULL,
+        quote TEXT NOT NULL,
+        relation TEXT NOT NULL,
+        context TEXT NOT NULL,
+        PRIMARY KEY(mechanism_id, video_id, revision, first_cue, quote, relation),
+        FOREIGN KEY(mechanism_id, video_id, revision, first_cue, quote)
+            REFERENCES evidence_proofs(mechanism_id, video_id, revision, first_cue, quote)
+    )
+    """,
+)
 _MIGRATIONS = {
     1: _SCHEMA_V2,
     2: OPERATIONS_SCHEMA,
@@ -192,8 +232,9 @@ _MIGRATIONS = {
     4: _SCHEMA_V5,
     5: BATCH_SCHEMA,
     6: _SCHEMA_V7,
+    7: _SCHEMA_V8,
 }
-_SCHEMA_VERSION = 7
+_SCHEMA_VERSION = 8
 _NEXT = {
     "pending": "fetched",
     "fetched": "quick_done",
