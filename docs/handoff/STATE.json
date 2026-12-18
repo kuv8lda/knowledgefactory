@@ -5,7 +5,7 @@
   "started_at_utc": "2026-12-18T06:03:16+00:00",
   "deadline_utc": "2026-12-28T06:03:16+00:00",
   "last_verified_code_sha": null,
-  "remote_checkpoint": "246956edaf14a1a4c3e19689afe26378c8182c9b",
+  "remote_checkpoint": "6bded4762aefe59089fdd34df51872b5cd68e02b",
   "active_task": null,
   "next_task": "K13",
   "next_step": "Повторить ограниченную приёмку на хосте с действующими cgroups и swap. Выполнить 24-часовой прогон на неизменном SHA, проверить systemd и отложенные реальные карточки после отдельного допуска.",
@@ -209,30 +209,55 @@
     {
       "id": "F01",
       "issue": 16,
-      "status": "DEFERRED",
-      "code_sha": null,
-      "checks": [],
-      "blockers": []
+      "status": "WORKING",
+      "code_sha": "6bded4762aefe59089fdd34df51872b5cd68e02b",
+      "checks": [
+        "Сохранение досье, дедлайн и partial, возобновление после одного источника. Срочный шаг и прогресс фонового worker в одном проходе.",
+        "Поиск по подтверждённым выдержкам локального корпуса. Один явный Crossref GET проверен в моке. Метаданные не становятся проверенными цитатами."
+      ],
+      "blockers": [
+        "Открыты автоматическое расширение поиска, оплата по теме и аудио досье."
+      ]
     },
     {
       "id": "F02",
       "issue": 17,
-      "status": "DEFERRED",
-      "code_sha": null,
-      "checks": [],
-      "blockers": []
+      "status": "WORKING",
+      "code_sha": "6bded4762aefe59089fdd34df51872b5cd68e02b",
+      "checks": [
+        "Приватная SQLite 0600, версии гипотез, подтверждение эксперимента, отказ, подавление ложного повторения и отзыв производных выводов после исправления.",
+        "Локальная CLI не выводит содержание при записи и не пишет в общий корпус."
+      ],
+      "blockers": [
+        "Открыты контроллер естественного диалога, полный сценарный набор и проверка приватных копий."
+      ]
     },
     {
       "id": "F03",
       "issue": 18,
-      "status": "DEFERRED",
-      "code_sha": null,
-      "checks": [],
-      "blockers": []
+      "status": "BLOCKED",
+      "code_sha": "6bded4762aefe59089fdd34df51872b5cd68e02b",
+      "checks": [
+        "Подготовлены протокол, ручное приглашение, формат согласия, поля пакета, рецензирование, отзыв и журнал."
+      ],
+      "blockers": [
+        "До разработки сетевой инфраструктуры нужны 2–4 добровольца и 2–3 реальных исследования."
+      ]
     }
   ],
   "last_offline_tested_code_sha": "246956edaf14a1a4c3e19689afe26378c8182c9b",
   "test_image_sha256": "sha256:c082e8a137f46bce474428853b9682939c95720eeec33d1056668dfd6573d696",
   "release_status": "BLOCKED",
-  "readiness_report": "docs/handoff/RELEASE_READINESS.md"
+  "readiness_report": "docs/handoff/RELEASE_READINESS.md",
+  "future_work": {
+    "authorized": [
+      "F01",
+      "F02",
+      "F03"
+    ],
+    "status_report": "docs/handoff/FUTURE_PROGRESS.md",
+    "offline_tested_code_sha": "6bded4762aefe59089fdd34df51872b5cd68e02b",
+    "test_command": "docker run --rm --pull=never --memory=2g --cpus=1 --memory-swap=6g --network=none with src/tests mounts, pytest -q, Ruff and mypy",
+    "result": "250 passed. Ruff check and format passed. mypy passed. Docker CgroupDriver=none."
+  }
 }
