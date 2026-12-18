@@ -5,10 +5,10 @@
   "started_at_utc": "2026-12-18T06:03:16+00:00",
   "deadline_utc": "2026-12-28T06:03:16+00:00",
   "last_verified_code_sha": null,
-  "remote_checkpoint": "52a0c3e99fc9ae9a9879c9ae00459369ec45561b",
-  "active_task": "K06",
-  "next_task": "K06",
-  "next_step": "Подключить OpenRouter Batch, до POST сохранять пакет и резерв, после получения ID читать результаты постранично.",
+  "remote_checkpoint": "b4aa1884c92572614c7cb52811cc733659066771",
+  "active_task": "K07",
+  "next_task": "K07",
+  "next_step": "Подключить фрагменты cues, строгую разметку механизмов и проверку цитат, чисел, отрицаний и тайм-кодов.",
   "external_run_authorized": false,
   "development_api_spend_usd": "0.00",
   "results": [
@@ -92,15 +92,21 @@
     {
       "id": "K06",
       "issue": 8,
-      "status": "WORKING",
-      "code_sha": null,
-      "checks": [],
-      "blockers": []
+      "status": "BLOCKED",
+      "code_sha": "b4aa1884c92572614c7cb52811cc733659066771",
+      "checks": [
+        "209 passed в Docker с --network=none, pytest 11,03 с; образ K01 sha256:835d9341ff915d59d1db8377b0f242f0298d524d86eae8df16479643f65b7c7b с mounts src, tests, config кандидата. Ruff check 117 исходных замечаний, format только исходный ingest/youtube.py, mypy src 30 файлов без ошибок.",
+        "Мок транспорт: неизвестный POST сохраняет резерв и блокирует второй batch, вручную вводимый ID требует сверки отпечатка; ответы переставлены, одна страница потеряна и прочитана снова по сохранённому курсору. Пропущенный, повторный и чужой custom_id блокируют финализацию. Частичная ошибка сохраняется без сырого сообщения.",
+        "Официальные контракт и BYOK сверены 2026-12-18 по https://openrouter.ai/docs/guides/features/batch-api , https://openrouter.ai/docs/batch-quickstart , https://openrouter.ai/docs/guides/features/batch-api/pagination и https://openrouter.ai/docs/guides/features/batch-api/byok . POST 202; GET /results с next_cursor; list для billing metadata; при BYOK сумма upstream подтверждается отдельно. Известный sync-результат с неизвестной полной стоимостью кэшируется, полный резерв остаётся."
+      ],
+      "blockers": [
+        "A08 требует повторить в ограниченном cgroup. Учетная запись, поддержка выбранной модели, BYOK, тарифы и данные на стороне провайдера не проверялись. Batch-исполнитель существует отдельно; общий диспетчер и выбор режима остаются для K12."
+      ]
     },
     {
       "id": "K07",
       "issue": 9,
-      "status": "TODO",
+      "status": "WORKING",
       "code_sha": null,
       "checks": [],
       "blockers": []
