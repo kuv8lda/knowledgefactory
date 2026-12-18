@@ -5,10 +5,10 @@
   "started_at_utc": "2026-12-18T06:03:16+00:00",
   "deadline_utc": "2026-12-28T06:03:16+00:00",
   "last_verified_code_sha": null,
-  "remote_checkpoint": "883383d3f1fdaebb886f77e285b2cbd227604319",
-  "active_task": "K10",
-  "next_task": "K10",
-  "next_step": "Подключить TTS, реальную проверку MP3 и короткие шаги Telegraph → Telegram с квитанциями.",
+  "remote_checkpoint": "af20957c4b795a83cb7fd263213b8b2cfffb7e24",
+  "active_task": "K11",
+  "next_task": "K11",
+  "next_step": "Подготовить приватный SQLite Online Backup, блокировку отправок после restore, наблюдение и unit-файлы worker/bot.",
   "external_run_authorized": false,
   "development_api_spend_usd": "0.00",
   "results": [
@@ -149,15 +149,22 @@
     {
       "id": "K10",
       "issue": 12,
-      "status": "WORKING",
-      "code_sha": null,
-      "checks": [],
-      "blockers": []
+      "status": "BLOCKED",
+      "code_sha": "af20957c4b795a83cb7fd263213b8b2cfffb7e24",
+      "checks": [
+        "235 passed в Docker с --network=none, pytest 14,06 с; образ sha256:3b10bdc5810f26c6c567df83da5cd8cbec623441ae114c2db2e9d4eaaabf8307, lock содержит imageio-ffmpeg 0.6.0; исходники, тесты, конфиг кандидата подмонтированы. Ruff check 117 исходных замечаний; mypy 35 файлов без ошибок.",
+        "FFmpeg реально декодировал MP3 299/300/420/421 секунд; приняты 300 и 420. Файл свыше 5 000 000 байт отвергнут. Доставочный сценарий сохранил SHA и 320 секунд синтетического тестового MP3.",
+        "У каждого из трёх шагов отдельно прерваны ответ и локальная запись после квитанции. Повторный запуск и ручная сверка дали один имитированный POST каждого вида. Telegraph получил типизированные узлы с проверенными ссылками, Telegram Audio получает URL из сохранённой страницы."
+      ],
+      "blockers": [
+        "A13 требует повторить в ограниченном cgroup. Синтетический MP3 подтверждает длительность и формат, качество английской речи и совпадение длительности реального сценария с TTS ещё не измерены.",
+        "TTS, Telegraph и Telegram API не вызывались; поддержка выбранного тарифа/голоса, реальный факт доставки и платежи требуют отдельно разрешённого пилота. Определённый ответ без полной квитанции сохраняет резерв."
+      ]
     },
     {
       "id": "K11",
       "issue": 13,
-      "status": "TODO",
+      "status": "WORKING",
       "code_sha": null,
       "checks": [],
       "blockers": []
