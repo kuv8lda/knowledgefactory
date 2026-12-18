@@ -25,6 +25,7 @@ dependencies = [
     "scipy>=1.13.0",
     "numpy>=2.0.0",
     "threadpoolctl>=3.5.0",
+    "imageio-ffmpeg==0.6.0",
 ]
 
 [project.scripts]

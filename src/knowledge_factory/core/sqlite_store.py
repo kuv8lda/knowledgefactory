@@ -245,6 +245,20 @@ _SCHEMA_V9 = (
     )
     """,
 )
+_SCHEMA_V10 = (
+    """
+    CREATE TABLE delivery_jobs (
+        issue_id TEXT PRIMARY KEY REFERENCES daily_digests(issue_id),
+        target_hash TEXT NOT NULL,
+        audio_sha TEXT,
+        audio_seconds REAL CHECK(audio_seconds BETWEEN 300 AND 420),
+        page_url TEXT,
+        message_id INTEGER CHECK(message_id > 0),
+        CHECK(page_url IS NULL OR audio_sha IS NOT NULL),
+        CHECK(message_id IS NULL OR page_url IS NOT NULL)
+    )
+    """,
+)
 _MIGRATIONS = {
     1: _SCHEMA_V2,
     2: OPERATIONS_SCHEMA,
@@ -254,8 +268,9 @@ _MIGRATIONS = {
     6: _SCHEMA_V7,
     7: _SCHEMA_V8,
     8: _SCHEMA_V9,
+    9: _SCHEMA_V10,
 }
-_SCHEMA_VERSION = 9
+_SCHEMA_VERSION = 10
 _NEXT = {
     "pending": "fetched",
     "fetched": "quick_done",
