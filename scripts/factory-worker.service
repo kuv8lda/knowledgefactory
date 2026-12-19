@@ -11,8 +11,12 @@ User=knowledge-factory
 WorkingDirectory=/opt/knowledge-factory/current
 Environment=KNOWLEDGE_FACTORY_HOME=/var/lib/knowledge-factory
 Environment=OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=1 NUMEXPR_NUM_THREADS=1
+StateDirectory=knowledge-factory-events
+StateDirectoryMode=0755
+Environment=KF_EVENT_DIR=/var/lib/knowledge-factory-events
 EnvironmentFile=/etc/knowledge-factory/worker.env
 ExecStart=/opt/knowledge-factory/current/.venv/bin/kf run --service
+ExecStopPost=/opt/knowledge-factory/current/.venv/bin/kf worker-exit
 Restart=always
 RestartSec=10
 OOMPolicy=continue

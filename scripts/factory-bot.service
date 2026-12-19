@@ -7,10 +7,12 @@ StartLimitBurst=5
 
 [Service]
 Type=simple
-User=knowledge-factory
+DynamicUser=yes
+StateDirectory=knowledge-factory-monitor
+StateDirectoryMode=0700
 WorkingDirectory=/opt/knowledge-factory/current
-Environment=KNOWLEDGE_FACTORY_HOME=/var/lib/knowledge-factory
-EnvironmentFile=-/etc/knowledge-factory/bot.env
+Environment=KNOWLEDGE_FACTORY_HOME=/var/lib/knowledge-factory-monitor
+Environment=KF_EVENT_DIR=/var/lib/knowledge-factory-events
 ExecStart=/opt/knowledge-factory/current/.venv/bin/kf monitor
 Restart=always
 RestartSec=10
@@ -20,7 +22,12 @@ MemoryMax=96M
 UMask=0077
 NoNewPrivileges=yes
 ProtectSystem=strict
-ReadWritePaths=/var/lib/knowledge-factory
+ProtectHome=yes
+PrivateNetwork=yes
+RestrictAddressFamilies=AF_UNIX
+CapabilityBoundingSet=
+ReadOnlyPaths=-/var/lib/knowledge-factory-events
+InaccessiblePaths=-/var/lib/knowledge-factory -/etc/knowledge-factory
 
 [Install]
 WantedBy=multi-user.target

@@ -233,3 +233,48 @@ def test_recovery_cli_preview_is_private_and_never_opens_the_gate(tmp_path, caps
         assert db.connection.execute("SELECT 1 FROM restore_fence").fetchone()
     assert main([*args, "--approve", digest]) == 0
     assert main(["reconcile", str(root), "--refence"]) == 0
+
+
+def test_failure_between_polls_survives_success_and_monitor_restart(tmp_path):
+    from knowledge_factory.ops.monitor import projected_alerts, record_exit, write_health
+
+    events = tmp_path / "events"
+    events.mkdir()
+    status = tmp_path / "monitor" / "state.sqlite3"
+    sent = []
+    write_health(events, ())
+    record_exit(events, "exit-code", "a" * 32)  # t=1
+    write_health(events, ())  # t=11, restarted worker
+    first = projected_alerts(events, "success")
+    assert len(first) == 1
+    assert notify_once(status, first, sent.append, now=30) == 1
+    assert notify_once(status, projected_alerts(events, "success"), sent.append, now=60) == 0
+    record_exit(events, "exit-code", "a" * 32)
+    record_exit(events, "success", "b" * 32)
+    record_exit(events, "oom-kill", "c" * 32)
+    record_exit(events, "exit-code", "d" * 32)
+    assert notify_once(status, projected_alerts(events, "success"), sent.append, now=90) == 2
+    assert notify_once(status, projected_alerts(events, "success"), sent.append, now=90000) == 0
+    assert sorted(sent) == ["worker_failed", "worker_failed", "worker_oom"]
+    assert "worker_crash_loop" in projected_alerts(events, "start-limit-hit")
+    assert "worker_progress_stalled" in projected_alerts(events, "success", now=time.time() + 90000)
+    assert all("a" * 32 not in path.name for path in events.iterdir())
+
+
+def test_isolated_monitor_ignores_arbitrary_payload_and_never_opens_queue(tmp_path, monkeypatch):
+    from knowledge_factory import __main__ as cli
+    from knowledge_factory.ops.monitor import write_health
+
+    events = tmp_path / "events"
+    events.mkdir()
+    marker = "SYNTHETIC_PRIVATE_LOG"
+    (events / marker).write_text(marker)
+    write_health(events, ("provider_result_unknown",))
+    monkeypatch.setenv("KNOWLEDGE_FACTORY_HOME", str(tmp_path / "monitor"))
+    monkeypatch.setenv("KF_EVENT_DIR", str(events))
+    monkeypatch.setattr(SQLiteStore, "__enter__", Mock(side_effect=AssertionError))
+    assert cli.main(["monitor", "--once"]) == 0
+    with sqlite3.connect(tmp_path / "monitor/data/state/monitor.sqlite3") as db:
+        events_read = [row[0] for row in db.execute("SELECT event FROM suppression")]
+    assert "provider_result_unknown" in events_read
+    assert all(marker not in event for event in events_read)

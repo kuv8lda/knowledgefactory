@@ -746,6 +746,19 @@ def _cmd_reconcile(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_worker_exit(args: argparse.Namespace) -> int:
+    import os
+
+    from .ops.monitor import record_exit
+
+    record_exit(
+        Path(os.environ["KF_EVENT_DIR"]),
+        os.environ["SERVICE_RESULT"],
+        os.environ["INVOCATION_ID"],
+    )
+    return 0
+
+
 def _cmd_monitor(args: argparse.Namespace) -> int:
     import os
     import subprocess
@@ -753,7 +766,7 @@ def _cmd_monitor(args: argparse.Namespace) -> int:
 
     import httpx
 
-    from .ops.monitor import collect_alerts, notify_once
+    from .ops.monitor import collect_alerts, notify_once, projected_alerts
 
     if args.interval <= 0:
         raise ValueError("monitor interval must be positive")
@@ -789,7 +802,12 @@ def _cmd_monitor(args: argparse.Namespace) -> int:
                 service_result = state_result.stdout.strip()
         except (OSError, subprocess.TimeoutExpired):
             pass
-        events = collect_alerts(state / "queue.sqlite3", root, service_result=service_result)
+        directory = os.environ.get("KF_EVENT_DIR")
+        events = (
+            projected_alerts(Path(directory), service_result)
+            if directory
+            else collect_alerts(state / "queue.sqlite3", root, service_result=service_result)
+        )
         notify_once(state / "monitor.sqlite3", events, send)
         if args.once:
             return 0
@@ -897,6 +915,9 @@ def _build_parser() -> argparse.ArgumentParser:
     decision.add_argument("--refence", action="store_true")
     sp.set_defaults(func=_cmd_reconcile)
 
+    sp = sub.add_parser("worker-exit", help="Persist a systemd worker stop event")
+    sp.set_defaults(func=_cmd_worker_exit)
+
     sp = sub.add_parser("monitor", help="Observe worker health and deduplicate alerts")
     sp.add_argument("--once", action="store_true")
     sp.add_argument("--interval", type=float, default=30)
@@ -932,6 +953,7 @@ def main(argv: list[str] | None = None) -> int:
             _cmd_backup,
             _cmd_restore,
             _cmd_reconcile,
+            _cmd_worker_exit,
             _cmd_monitor,
             _cmd_doctor,
         ):

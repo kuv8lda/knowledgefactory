@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import fcntl
 import json
+import os
 import sqlite3
 import time
 from collections.abc import Iterator
@@ -32,7 +33,7 @@ from ..core.sqlite_store import SQLiteStore
 from ..future.research import advance as advance_research
 from ..ingest.queue_worker import collect_queue_sources, fetch_queue_step
 from ..ops.backup import audio_directory, create_backup
-from ..ops.monitor import disk_usage, worker_mark
+from ..ops.monitor import collect_alerts, disk_usage, worker_mark, write_health
 from .delivery import DeliveryWorker, HttpDeliveryTransport
 from .delta import delta_step
 from .digest import AttentionProfile, freeze_digest
@@ -404,6 +405,11 @@ def run_personal(
                     snapshot = root / now.date().isoformat()
                     if not snapshot.exists():
                         create_backup(state / "queue.sqlite3", snapshot)
+            if event_dir := os.environ.get("KF_EVENT_DIR"):
+                try:
+                    write_health(Path(event_dir), collect_alerts(state / "queue.sqlite3", state))
+                except OSError:
+                    print("Worker health projection unavailable", flush=True)
             if not service:
                 return 0
             time.sleep(plan.poll_seconds)
