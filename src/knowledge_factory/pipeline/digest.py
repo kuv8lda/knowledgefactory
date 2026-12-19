@@ -85,7 +85,8 @@ class Card:
 def _cards(queue: SQLiteStore) -> list[Card]:
     records: dict[str, tuple[Any, dict[str, Any], list[Source]]] = {}
     for row in queue.connection.execute(
-        "SELECT m.id,m.statement,m.payload_json,p.video_id,p.revision,p.quote,p.checked_at,e.verification_status,"
+        "SELECT m.id,m.statement,m.payload_json,p.video_id,p.revision,p.quote,p.checked_at,"
+        "e.verification_status,"
         "a.start_sec,b.end_sec,q.payload_json -> '$.quick.tags' AS tags, "
         "coalesce((SELECT c.representative_id FROM cluster_members c WHERE c.video_id=p.video_id "
         "ORDER BY c.rowid LIMIT 1),p.video_id) AS cluster, "
@@ -249,8 +250,11 @@ def _eligible(card: Card) -> bool:
     if not sources or not all(text.isascii() for text in details):
         return False
     text_fields = [*details, *(s.text for s in sources)]
-    if any(_UNSAFE.search(text) or "?" in text for text in text_fields):
-        return False
+    for text in text_fields:
+        if _UNSAFE.search(" ".join(text.split())) or "?" in text:
+            return False
+        if any(ord(char) < 32 and char not in "\n\r\t" for char in text):
+            return False
     return any(s.text.isascii() for s in sources) and supports_numeric_details(
         " ".join(details), sources
     )
@@ -283,7 +287,8 @@ def _public_card(card: Card) -> dict[str, Any]:
 
 
 def _story(card: Card) -> str:
-    lines = [f'“{s.text}”' for s in _primary(card) if s.text.isascii()]
+    # Proof spans end at the last token. Supply the stop for speech only.
+    lines = [f'"{s.text}."' for s in _primary(card) if s.text.isascii()]
     stance = {
         "unknown": "The cause is still open.",
         "hypothesized": "Here is one possible explanation.",
@@ -299,7 +304,7 @@ def _story(card: Card) -> str:
     lines.extend(["Now consider where that reasoning breaks down.", *card.limits])
     if card.refutation:
         lines.extend(["This would count against the explanation.", card.refutation])
-    return " ".join(line if line.endswith((".", "!", "”")) else line + "." for line in lines)
+    return " ".join(line if line.endswith((".", "!", '"')) else line + "." for line in lines)
 
 
 def _question(first: Card, transfer: Card | None) -> str:

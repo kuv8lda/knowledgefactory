@@ -26,16 +26,16 @@ Consider Bud formation. The source describes it this way. A fall in night temper
 
 ### Сметы
 
-“Six estimates used the same wrong rate. The records do not show who checked it.” Here is one possible explanation. A copied formula can carry a wrong rate into every estimate that uses it. There is another possibility. The teams may have read the same outdated price list. What matters for error propagation is the starting point. The estimates share a formula. Now consider where that reasoning breaks down. Each team builds its own sheet from scratch.
+"Six estimates used the same wrong rate. The records do not show who checked it." Here is one possible explanation. A copied formula can carry a wrong rate into every estimate that uses it. There is another possibility. The teams may have read the same outdated price list. What matters for error propagation is the starting point. The estimates share a formula. Now consider where that reasoning breaks down. Each team builds its own sheet from scratch.
 
 What would change your decision if you suspected error propagation in a new case?
 
 ### Орхидеи
 
-“Only 3 orchids flowered after the cooler nights. Daylight did not change.” The cause is still open. A fall in night temperature may trigger bud formation in mature plants. There is another possibility. The plants may already have formed buds before the trial. What matters for bud formation is the starting point. The plant has reached maturity. Now consider where that reasoning breaks down. Young seedlings may stay dormant even in the cold.
+"Only 3 orchids flowered after the cooler nights. Daylight did not change." The cause is still open. A fall in night temperature may trigger bud formation in mature plants. There is another possibility. The plants may already have formed buds before the trial. What matters for bud formation is the starting point. The plant has reached maturity. Now consider where that reasoning breaks down. Young seedlings may stay dormant even in the cold.
 
 What would change your decision if you suspected bud formation in a new case?
 
-Совпадающих полных абзацев нет. Остались короткие переходы, например “There is another possibility.” Это короткие контрпримеры для редакторской проверки. Более подробные свидетельства для диапазона 500–750 слов приведены в test_rich_material_can_fill_the_text_window_without_padding. Длительность и разборчивость речи, модальность may, отрицания, число 3 и различие между закладкой почек и цветением проверить на слух после допуска.
+Совпадающих полных абзацев нет. Остались короткие переходы, например "There is another possibility." Это короткие контрпримеры для редакторской проверки. Более подробные свидетельства для диапазона 500–750 слов приведены в test_rich_material_can_fill_the_text_window_without_padding. Длительность и разборчивость речи, модальность may, отрицания, число 3 и различие между закладкой почек и цветением проверить на слух после допуска.
 
 Локально владелец читает текст командой `kf transcript YYYY-MM-DD` по дате выпуска. Вывод предназначен для приватного терминала. В записи выпуска находятся версия, хеш текста, версии субтитров и метки, в публичных узлах только карточки с цитатами, ссылками и вопросом. При отсутствии подходящей английской цитаты выпуск пропускается. Определение языка по набору символов приблизительное, смысл и причинность требуют рецензирования.
