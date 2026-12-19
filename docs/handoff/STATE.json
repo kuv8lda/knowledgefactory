@@ -5,10 +5,10 @@
   "started_at_utc": "2026-12-18T06:03:16+00:00",
   "deadline_utc": "2026-12-28T06:03:16+00:00",
   "last_verified_code_sha": null,
-  "remote_checkpoint": "1e88aec6347c2d0a5cc5dbb45b5cbe91fbcff0e2",
+  "remote_checkpoint": "40b68c187373a5f6e2592d72124f6f21a2ab4710",
   "active_task": null,
   "next_task": "R05",
-  "next_step": "Сохранить независимое 24-часовое повторение синтетических A–G в локальной VM по LOCAL-VM.md §4; безопасная делегация systemd заблокирована штатным ro cgroup. Не считать синтетический прогон испытанием пары unit или полным A18. Не начинать F01–F03/R06–R07 или внешние действия.",
+  "next_step": "Проверить активность kf-a18-observer и первый sample, затем сохранить полные журналы cycles.log/resources.log после completed за ≥86400 секунд. A16/A17 для пары systemd BLOCKED из-за ro cgroup; не запускать параллельные испытания в VM. Не начинать F01–F03/R06–R07 или внешние действия.",
   "external_run_authorized": false,
   "development_api_spend_usd": "0.00",
   "results": [
@@ -322,7 +322,7 @@
         "blockers": [
           "Нет измерения реального аудио и проверки человеком; ID обоих образов независимо не проверены."
         ],
-        "next_step": "Сохранить независимое 24-часовое повторение синтетических A–G в локальной VM по LOCAL-VM.md §4; безопасная делегация systemd заблокирована штатным ro cgroup. Не считать синтетический прогон испытанием пары unit или полным A18. Не начинать F01–F03/R06–R07 или внешние действия."
+        "next_step": "Проверить активность kf-a18-observer и первый sample, затем сохранить полные журналы cycles.log/resources.log после completed за ≥86400 секунд. A16/A17 для пары systemd BLOCKED из-за ro cgroup; не запускать параллельные испытания в VM. Не начинать F01–F03/R06–R07 или внешние действия."
       },
       {
         "id": "R02",
@@ -341,7 +341,7 @@
         "blockers": [
           "Нет подтверждённого тарифа и реального счёта. Автоматизированные имитации прошли в общем наборе на 6b00962."
         ],
-        "next_step": "Сохранить независимое 24-часовое повторение синтетических A–G в локальной VM по LOCAL-VM.md §4; безопасная делегация systemd заблокирована штатным ro cgroup. Не считать синтетический прогон испытанием пары unit или полным A18. Не начинать F01–F03/R06–R07 или внешние действия."
+        "next_step": "Проверить активность kf-a18-observer и первый sample, затем сохранить полные журналы cycles.log/resources.log после completed за ≥86400 секунд. A16/A17 для пары systemd BLOCKED из-за ro cgroup; не запускать параллельные испытания в VM. Не начинать F01–F03/R06–R07 или внешние действия."
       },
       {
         "id": "R03",
@@ -362,7 +362,7 @@
         "blockers": [
           "Синтетическое учение прошло в общем pytest. Эксплуатационное восстановление и подлинность независимой истории остаются открыты."
         ],
-        "next_step": "Сохранить независимое 24-часовое повторение синтетических A–G в локальной VM по LOCAL-VM.md §4; безопасная делегация systemd заблокирована штатным ro cgroup. Не считать синтетический прогон испытанием пары unit или полным A18. Не начинать F01–F03/R06–R07 или внешние действия."
+        "next_step": "Проверить активность kf-a18-observer и первый sample, затем сохранить полные журналы cycles.log/resources.log после completed за ≥86400 секунд. A16/A17 для пары systemd BLOCKED из-за ro cgroup; не запускать параллельные испытания в VM. Не начинать F01–F03/R06–R07 или внешние действия."
       },
       {
         "id": "R04",
@@ -382,7 +382,7 @@
           "Нет наблюдения реальной аварии systemd, проверки прав и замеров обеих служб.",
           "В гостевой VM штатный Docker private cgroup смонтирован ro; безопасная делегация systemd не подтверждена."
         ],
-        "next_step": "Сохранить независимое 24-часовое повторение синтетических A–G в локальной VM по LOCAL-VM.md §4; безопасная делегация systemd заблокирована штатным ro cgroup. Не считать синтетический прогон испытанием пары unit или полным A18. Не начинать F01–F03/R06–R07 или внешние действия."
+        "next_step": "Проверить активность kf-a18-observer и первый sample, затем сохранить полные журналы cycles.log/resources.log после completed за ≥86400 секунд. A16/A17 для пары systemd BLOCKED из-за ro cgroup; не запускать параллельные испытания в VM. Не начинать F01–F03/R06–R07 или внешние действия."
       },
       {
         "id": "R05",
@@ -398,12 +398,13 @@
           "Сбор замеров на неизменном образе и сценарии приёмки. Синтаксис инструкций проверен.",
           "На 1c2d17b общий набор pytest 286 passed по журналу владельца. ID образа не предоставлен. Новый SHA после форматирования требует повтора.",
           "На 6b00962 владелец сообщил 286 passed, Ruff check/format, mypy и smoke — код 0. Начало журнала 10:18:02 UTC подтвердило лимиты: 1 CPU, 2 ГиБ RAM, 4 ГиБ swap, только lo, код 0. ID образа скрыт.",
-          "acceptance-suites.log: все восемь наборов, 77 повторных тестов, все exit=0."
+          "acceptance-suites.log: все восемь наборов, 77 повторных тестов, все exit=0.",
+          "В VM производный образ с меткой SHA и равными RootFS.Layers: 286 passed in 112.03s, все шесть exit=0 и ACCEPTANCE_PASS; первый A–G 1 passed in 8.77s, OBSERVATION_STARTED. Суточный интервал ещё не подтверждён."
         ],
         "blockers": [
           "Все шесть офлайн-проверок прошли, RED R01 получен по журналу владельца. A16–A18, реальная оценка и внешний пилот открыты."
         ],
-        "next_step": "Сохранить независимое 24-часовое повторение синтетических A–G в локальной VM по LOCAL-VM.md §4; безопасная делегация systemd заблокирована штатным ro cgroup. Не считать синтетический прогон испытанием пары unit или полным A18. Не начинать F01–F03/R06–R07 или внешние действия."
+        "next_step": "Проверить активность kf-a18-observer и первый sample, затем сохранить полные журналы cycles.log/resources.log после completed за ≥86400 секунд. A16/A17 для пары systemd BLOCKED из-за ro cgroup; не запускать параллельные испытания в VM. Не начинать F01–F03/R06–R07 или внешние действия."
       },
       {
         "id": "R06",
@@ -560,7 +561,7 @@
       "free_disk_gib_reported": 261,
       "docker_delegate": true,
       "can_run_24_hours": true,
-      "status": "Image identity match and all guest runtime limits confirmed by owner. Private cgroup ro; systemd blocked. Synthetic A–G observation prepared, not started.",
+      "status": "Guest limits PASS, private cgroup ro; labelled derivative full suite PASS; independent A–G repeat observer launched, completion not confirmed.",
       "guide": "docs/handoff/LOCAL-VM.md",
       "guest": {
         "hostname": "kf-systemd-lab",
@@ -589,6 +590,49 @@
         "cgroup_mount": "ro,nosuid,nodev,noexec,relatime",
         "source": "Вывод команд §3, переданный владельцем; digest не раскрыт"
       }
+    },
+    "owner_vm_offline_run": {
+      "code_sha": "6b00962d637f1c03dbde3487d29801668bc2de01",
+      "image_sha256": "6dd493c3c93e832ef33fe5c73e984b3c82bb49f6bacd24ac3376f00c048b4f39",
+      "source": "Вывод владельца в чате: проверка равенства RootFS.Layers исходного и производного образов, полный check_offline.sh, ACCEPTANCE_PASS",
+      "started_at_utc": "2026-12-19T11:23:48Z",
+      "finished_at_utc": "2026-12-19T11:26:44Z",
+      "limits_exit": 0,
+      "cpu_max": "100000 100000",
+      "memory_max": 2147483648,
+      "memory_swap_max": 4294967296,
+      "active_swap_kib": 4194300,
+      "network_interfaces": [
+        "lo"
+      ],
+      "pytest_passed": 286,
+      "pytest_seconds": 112.03,
+      "pytest_exit": 0,
+      "ruff_check_exit": 0,
+      "ruff_format_exit": 0,
+      "ruff_formatted_files": 71,
+      "mypy_exit": 0,
+      "mypy_source_files": 45,
+      "smoke_exit": 0,
+      "sources_before_kill": 1,
+      "sources_after_restart": 2,
+      "provider_operations": 0,
+      "queue_restore_fenced": true,
+      "max_child_rss_kib": 168440,
+      "result": "PASS всех шести ворот по журналу владельца в одноразовой VM. Метка ревизии подтверждена командой сборки; содержимое образа независимо не инспектировано."
+    },
+    "owner_a18_observation": {
+      "status": "START_REPORTED_NOT_COMPLETED",
+      "code_sha": "6b00962d637f1c03dbde3487d29801668bc2de01",
+      "image_sha256": "6dd493c3c93e832ef33fe5c73e984b3c82bb49f6bacd24ac3376f00c048b4f39",
+      "container_name": "kf-a18-repeat",
+      "first_cycle_start_utc": "2026-12-19T11:26:47Z",
+      "first_cycle_pass_utc": "2026-12-19T11:26:58Z",
+      "first_cycle_seconds": 8.77,
+      "observer_unit": "kf-a18-observer.service",
+      "observer_launch": "OBSERVATION_STARTED; точный UTC первого sample и активность наблюдателя ещё проверить",
+      "earliest_completion": "Не раньше первого sample + 86400 секунд; ориентир 20.12.2026 11:27 UTC",
+      "scope": "Повтор синтетических A–G с восстановлением, не F01, не пара служб, не полный A18."
     }
   }
 }

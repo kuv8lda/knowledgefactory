@@ -232,12 +232,26 @@ PROBE
   set -euo pipefail
   LAB="$HOME/kf-a18-6b00962"
   sudo docker logs kf-a18-repeat > "$LAB/cycles.log" 2>&1
-  sudo grep -hE '^(sample=|completed=|interrupted=)' "$LAB"/observation.*/resources.log | tail -8
+  sudo bash -c 'grep -hE "^(sample=|completed=|interrupted=)" "$1"/observation.*/resources.log' _ "$LAB" | tail -8
   grep -c '^cycle_pass=' "$LAB/cycles.log"
   sudo docker inspect --format '{{.State.Running}} {{.State.OOMKilled}} {{.RestartCount}} {{.State.StartedAt}}' kf-a18-repeat
-  sudo grep -h '^completed=' "$LAB"/observation.*/resources.log
+  sudo bash -c 'grep -h "^completed=" "$1"/observation.*/resources.log' _ "$LAB"
   sudo docker stop kf-a18-repeat
 )
 ```
 
 Если completed отсутствует, контейнер не останавливается этим блоком: проверить сбой и не заявлять 24 часа. Сохранить журнал ресурсов и циклов, сверить интервалы, отсутствие пропущенных замеров и OOM. Не передавать ID образов и личные данные, достаточно очищенных логов. Успех не закрывает A16, A17 для systemd или реальную эксплуатацию.
+
+### Проверка старта (перед выходом из SSH)
+
+Владелец сообщил ACCEPTANCE_PASS и OBSERVATION_STARTED. Убедиться, что контейнер и наблюдатель остались активны, а в файле ресурсов есть первый sample. Команды только читают, не перезапускают часы.
+
+```bash
+LAB="$HOME/kf-a18-6b00962"
+sudo systemctl is-active kf-a18-observer.service
+sudo docker inspect --format '{{.State.Running}} {{.State.OOMKilled}} {{.RestartCount}}' kf-a18-repeat
+sudo bash -c 'grep -hE "^(sample=|completed=|interrupted=)" "$1"/observation.*/resources.log' _ "$LAB" | tail -3
+sudo docker logs --tail 8 kf-a18-repeat
+```
+
+Ожидается active, true false 0, sample и cycle_pass, без interrupted. Если наблюдатель завершился, не перезапускать вслепую: сохранить вывод и выяснить причину. При успехе можно закрыть SSH, но не выключать или усыплять ПК и VM.
