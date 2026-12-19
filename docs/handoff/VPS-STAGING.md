@@ -2,7 +2,7 @@
 
 [Выбор машины и бюджет](10-VPS-CHOICE.md) · [Исправления после аудита](09-AUDIO-PILOT.md). Команды закреплены за кандидатом R01–R05. Прогона этой версии на VPS ещё нет. Переход на VPS требует отдельного разрешения.
 
-Проверяемая версия **`1c2d17b856c6611a1d89cbbbb70bce9e723ffbda`** из `work/personal-1`.
+Проверяемая версия **`6b00962d637f1c03dbde3487d29801668bc2de01`** из `work/personal-1`.
 [Результат аудита](VPS-AUDIT.md) · [Критерии приёмки](05-ACCEPTANCE.md) · [Группа](F03-PILOT.md).
 
 **Что получится.** Один изолированный worker продолжает работу после закрытия SSH. Он принимает подготовленные владельцем досье F01, сверяет выдержки с предоставленным текстом и показывает пробелы. Подлинность первоисточника, независимость работ и смысл вывода проверяют люди. Тест A–G с имитацией внешних служб выполняется отдельно во время приёмки.
@@ -43,15 +43,15 @@ docker ps --format '{{.Names}} {{.Status}}'
 (
   set -euo pipefail
   umask 077
-  SHA=1c2d17b856c6611a1d89cbbbb70bce9e723ffbda
+  SHA=6b00962d637f1c03dbde3487d29801668bc2de01
   SRC=$(mktemp -d)
   git clone --no-checkout --single-branch --branch work/personal-1 \
     https://github.com/kuv8lda/knowledgefactory.git "$SRC/repo"
   git -C "$SRC/repo" merge-base --is-ancestor "$SHA" origin/work/personal-1
   git -C "$SRC/repo" archive --format=tar.gz "$SHA" > "$SRC/src.tar.gz"
   (cd "$SRC" && sha256sum src.tar.gz > SHA256SUMS)
-  ssh vps 'umask 077 && mkdir "$HOME/kf-lab-1c2d17b"'
-  scp "$SRC/src.tar.gz" "$SRC/SHA256SUMS" vps:kf-lab-1c2d17b/
+  ssh vps 'umask 077 && mkdir "$HOME/kf-lab-6b00962"'
+  scp "$SRC/src.tar.gz" "$SRC/SHA256SUMS" vps:kf-lab-6b00962/
 )
 ```
 
@@ -59,8 +59,8 @@ docker ps --format '{{.Names}} {{.Status}}'
 
 ```bash
 umask 077
-LAB="$HOME/kf-lab-1c2d17b"
-NAME=kf-lab-1c2d17b
+LAB="$HOME/kf-lab-6b00962"
+NAME=kf-lab-6b00962
 cd "$LAB"
 ```
 
@@ -75,10 +75,10 @@ cd "$LAB"
   tar -xzf src.tar.gz --no-same-owner -C src
   cd src
   gzip -dc ../src.tar.gz | { git get-tar-commit-id > "$LAB/revision"; cat >/dev/null; }
-  test "$(cat "$LAB/revision")" = 1c2d17b856c6611a1d89cbbbb70bce9e723ffbda
+  test "$(cat "$LAB/revision")" = 6b00962d637f1c03dbde3487d29801668bc2de01
   docker build --no-cache --label "org.opencontainers.image.revision=$(cat "$LAB/revision")" \
-    -f docker/test/Dockerfile -t kf-lab:1c2d17b .
-  IMAGE=$(docker image inspect kf-lab:1c2d17b --format '{{.Id}}')
+    -f docker/test/Dockerfile -t kf-lab:6b00962 .
+  IMAGE=$(docker image inspect kf-lab:6b00962 --format '{{.Id}}')
   printf '%s\n' "$IMAGE" > "$LAB/image.id"
 )
 ```
