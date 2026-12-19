@@ -332,3 +332,24 @@ def test_exact_byte_limit_is_decoded(tmp_path, encoded):
     path.write_bytes(header + bytes(padding) + frames)
     assert path.stat().st_size == 5_000_000
     assert verified_audio(path) == pytest.approx(320, abs=0.01)
+
+
+def test_backup_media_must_be_present_private_and_match_its_receipt(tmp_path, encoded):
+    from knowledge_factory.ops.backup import create_backup, restore_backup
+
+    path = tmp_path / "queue.sqlite3"
+    with SQLiteStore(path) as db:
+        _setup(db)
+        worker = DeliveryWorker(db, _mock(encoded), tmp_path / "audio")
+        assert _step(worker) == "audio"
+    backup = create_backup(path, tmp_path / "backup")
+    restored = restore_backup(backup.directory, tmp_path / "restored")
+    audio = restored.directory / "audio" / f"{ISSUE}.mp3"
+    assert audio.read_bytes() == encoded and audio.stat().st_mode & 0o777 == 0o600
+    archived = backup.directory / "audio" / audio.name
+    archived.write_bytes(b"damaged")
+    with pytest.raises(ValueError, match="audio"):
+        restore_backup(backup.directory, tmp_path / "bad-hash")
+    archived.unlink()
+    with pytest.raises(ValueError, match="audio"):
+        restore_backup(backup.directory, tmp_path / "lost")

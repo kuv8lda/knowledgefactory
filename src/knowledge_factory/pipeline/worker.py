@@ -31,7 +31,7 @@ from ..core.operations import (
 from ..core.sqlite_store import SQLiteStore
 from ..future.research import advance as advance_research
 from ..ingest.queue_worker import collect_queue_sources, fetch_queue_step
-from ..ops.backup import create_backup
+from ..ops.backup import audio_directory, create_backup
 from ..ops.monitor import disk_usage, worker_mark
 from .delivery import DeliveryWorker, HttpDeliveryTransport
 from .delta import delta_step
@@ -378,7 +378,7 @@ def run_personal(
                     )
                     delivery = (
                         DeliveryWorker(
-                            queue, wire, paths.data_dir() / "audio", speech_speed=plan.tts_speed
+                            queue, wire, audio_directory(state), speech_speed=plan.tts_speed
                         )
                         if wire
                         else None

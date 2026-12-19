@@ -1,7 +1,6 @@
 """A to G through the installed CLI boundaries using only synthetic offline transports."""
 
 import json
-import shutil
 from types import SimpleNamespace
 from unittest.mock import Mock
 
@@ -250,9 +249,10 @@ def test_a_to_g_cli_repeat_and_fenced_restore(tmp_path, monkeypatch, encoded):
         restore_root = tmp_path / "restored-home"
         (restore_root / "data").mkdir(parents=True)
         restore_backup(saved.directory, restore_root / "data" / "state")
-        shutil.copytree(tmp_path / "data" / "audio", restore_root / "data" / "audio")
+        audio = restore_root / "data" / "state" / "audio"
+        assert (audio / f"{issue_id}.mp3").read_bytes() == encoded
         with SQLiteStore(restore_root / "data" / "state" / "queue.sqlite3") as db:
-            DeliveryWorker(db, wire, restore_root / "data" / "audio").confirm_audio_message(
+            DeliveryWorker(db, wire, audio).confirm_audio_message(
                 issue_id, TARGET, VOICE, "fixture-tts", 117
             )
         monkeypatch.setenv("KNOWLEDGE_FACTORY_HOME", str(restore_root))

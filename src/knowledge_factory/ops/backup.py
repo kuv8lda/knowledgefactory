@@ -6,6 +6,7 @@ import gzip
 import hashlib
 import json
 import os
+import re
 import shutil
 import sqlite3
 import tempfile
@@ -53,8 +54,56 @@ def _validate(path: Path) -> dict[str, int]:
         }
 
 
+def audio_directory(state: Path) -> Path:
+    local = state / "audio"
+    return local if local.exists() else state.parent / "audio"
+
+
+def _media(connection: sqlite3.Connection) -> dict[str, str]:
+    # The receipt can commit before delivery_jobs has its audio pointer.
+    media: dict[str, str] = {}
+    for key, digest in connection.execute(
+        "SELECT issue_id,audio_sha FROM delivery_jobs WHERE audio_sha IS NOT NULL "
+        "UNION SELECT substr(operation_key,1,64),json_extract(result_json,'$.sha256') "
+        "FROM operations WHERE stage='tts' AND state='settled' "
+        "AND json_extract(result_json,'$.sha256') IS NOT NULL"
+    ):
+        if not re.fullmatch("[0-9a-f]{64}", key) or not re.fullmatch("[0-9a-f]{64}", digest):
+            raise ValueError("invalid audio identity")
+        if media.setdefault(f"{key}.mp3", digest) != digest:
+            raise ValueError("conflicting audio receipts")
+    return media
+
+
+def _copy_audio(database: Path, source: Path, destination: Path, *, restoring: bool) -> None:
+    with SQLiteStore(database, read_only=True) as db:
+        expected = _media(db.connection)
+    if source.is_symlink():
+        raise ValueError("invalid audio directory")
+    if restoring and source.exists() and {p.name for p in source.iterdir()} != set(expected):
+        raise ValueError("unexpected audio inventory")
+    if restoring or expected:
+        destination.mkdir(mode=0o700)
+        for name, digest in expected.items():
+            original = source / name
+            if (
+                original.is_symlink()
+                or not original.is_file()
+                or original.stat().st_mode & 0o077
+                or not 0 < original.stat().st_size <= 5_000_000
+            ):
+                raise ValueError("missing or unsafe audio file")
+            target = destination / name
+            target.touch(mode=0o600, exist_ok=False)
+            shutil.copyfile(original, target)
+            if _hash(target) != digest:
+                raise ValueError("audio checksum mismatch")
+            _sync(target)
+        _sync(destination)
+
+
 def create_backup(source: Path, destination: Path, *, timeout_s: float = 30) -> Snapshot:
-    """Use SQLite's online backup API; export only this database into a private directory."""
+    """Export a private online snapshot and its referenced audio."""
     if destination.exists() or not source.is_file() or timeout_s <= 0:
         raise ValueError(
             "backup requires an existing SQLite source, new destination and positive deadline"
@@ -83,6 +132,7 @@ def create_backup(source: Path, destination: Path, *, timeout_s: float = 30) -> 
         counts = _validate(sqlite_file)
         package = root / "archive"
         package.mkdir(mode=0o700)
+        _copy_audio(sqlite_file, audio_directory(source.parent), package / "audio", restoring=False)
         archive = package / "queue.sqlite3.gz"
         with sqlite_file.open("rb") as raw, gzip.open(archive, "wb", compresslevel=4) as zip_out:
             shutil.copyfileobj(raw, zip_out, length=1_048_576)
@@ -90,7 +140,7 @@ def create_backup(source: Path, destination: Path, *, timeout_s: float = 30) -> 
         digest = _hash(archive)
         manifest = package / "manifest.json"
         manifest.write_text(
-            json.dumps({"format": 1, "sha256": digest, "counts": counts}, sort_keys=True)
+            json.dumps({"format": 2, "sha256": digest, "counts": counts}, sort_keys=True)
         )
         manifest.chmod(0o600)
         for path in (archive, manifest, package):
@@ -107,7 +157,7 @@ def restore_backup(snapshot: Path, destination: Path) -> Snapshot:
     archive = snapshot / "queue.sqlite3.gz"
     manifest = json.loads((snapshot / "manifest.json").read_text())
     digest = _hash(archive)
-    if manifest.get("format") != 1 or manifest.get("sha256") != digest:
+    if manifest.get("format") not in (1, 2) or manifest.get("sha256") != digest:
         raise ValueError("backup checksum does not match")
     with tempfile.TemporaryDirectory(prefix="kf-restore-", dir=destination.parent) as temp:
         package = Path(temp) / "restored"
@@ -128,6 +178,8 @@ def restore_backup(snapshot: Path, destination: Path) -> Snapshot:
             store.connection.execute(
                 "INSERT OR REPLACE INTO restore_fence VALUES (1,?)", (time.time(),)
             )
+        if manifest["format"] == 2:
+            _copy_audio(restored, snapshot / "audio", package / "audio", restoring=True)
         _sync(restored)
         _sync(package)
         package.rename(destination)
@@ -139,6 +191,8 @@ def send_private_snapshot(
     snapshot: Snapshot, encrypt: Callable[[Path, Path], None], send: Callable[[Path, str], None]
 ) -> None:
     """Pass only separately encrypted bytes to an explicitly configured private sender."""
+    if (snapshot.directory / "audio").exists():
+        raise ValueError("external media packaging has not been approved")
     archive = snapshot.directory / "queue.sqlite3.gz"
     if _hash(archive) != snapshot.sha256:
         raise ValueError("backup checksum changed")
