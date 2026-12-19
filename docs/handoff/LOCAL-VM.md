@@ -87,3 +87,51 @@ ssh -F /dev/null -i "$VM/lab_ed25519" -o IdentitiesOnly=yes -o IdentityAgent=non
 Передать только вывод этого блока. Если не хватает swap, не применять команды на хосте: подготовить отдельный файл 4 ГиБ в госте следующим шагом. Приёмку A16–A18 не начинать, пока не подготовлены безопасная делегация cgroup, отдельный образ systemd, точные ограничения и синтетическая нагрузка. Запуск systemd в самой VM вместо ограниченного Docker не засчитывать. Не использовать `--privileged`, хостовый cgroup namespace либо доступ к корневому cgroup или Docker socket.
 
 Выход из гостя: `exit`. Для штатного выключения позже использовать `sudo poweroff` только внутри гостя после сохранения результатов. До независимого 24-часового теста требуется подтвердить работу пары unit, остановить упражнения со сбоями и начать новый непрерывный интервал. Не активировать F01–F03/R06–R07.
+
+## 3. Проверка лимитов в госте
+
+Владелец подтвердил загрузку Ubuntu 26.04.1, cloud-init done, 5,8 ГиБ RAM, 36 ГиБ свободного диска, Docker 29.1.3, systemd cgroup v2, Delegate=yes. Подпись и SHA-256 исходного образа прошли. Swap в госте отсутствует. Добавить только в одноразовой VM, не на основном ПК:
+
+```bash
+(
+  set -euo pipefail
+  test "$(hostname)" = kf-systemd-lab
+  sudo test ! -e /swap-kf-lab
+  sudo install -m 600 /dev/null /swap-kf-lab
+  sudo fallocate -l 4G /swap-kf-lab
+  sudo mkswap /swap-kf-lab
+  sudo swapon /swap-kf-lab
+  swapon --show
+  free -h
+)
+```
+
+При повторном входе проверить `swapon --show` и не создавать файл снова. После reboot нужно активировать существующий файл повторно; не изменяем fstab на этом шаге.
+
+На основном ПК (выйти из SSH через exit) переносим только уже протестированный образ, без файлов домашней директории. Сравнить идентификатор образа до и после локально, не передавать приватные ключи или образ в чат:
+
+```bash
+(
+  set -euo pipefail
+  VM="$HOME/Downloads/kf-systemd-lab"
+  IMAGE=kf-pilot:6b00962
+  SSH=(ssh -F /dev/null -i "$VM/lab_ed25519" -o IdentitiesOnly=yes
+    -o IdentityAgent=none -o StrictHostKeyChecking=yes
+    -o UserKnownHostsFile="$VM/known_hosts" -p 22224 kf-lab@127.0.0.1)
+  LOCAL_ID=$(docker image inspect --format '{{.Id}}' "$IMAGE")
+  test "$("${SSH[@]}" hostname)" = kf-systemd-lab
+  docker save "$IMAGE" | "${SSH[@]}" sudo docker load
+  GUEST_ID=$("${SSH[@]}" sudo docker image inspect --format '{{.Id}}' "$IMAGE")
+  test "$LOCAL_ID" = "$GUEST_ID"
+  echo IMAGE_ID_MATCH
+  git -C "$HOME/Downloads/kf-pilot" show 6b00962:scripts/check_limits.sh |
+    "${SSH[@]}" sudo docker run -i --rm --pull=never --memory=2g --cpus=1 --memory-swap=6g --network=none --cgroupns=private "$IMAGE" sh -e
+  "${SSH[@]}" sudo docker run -i --rm --pull=never --memory=2g --cpus=1 --memory-swap=6g --network=none --cgroupns=private "$IMAGE" sh -e <<'PROBE'
+cat /proc/self/cgroup
+awk '$5=="/sys/fs/cgroup"{print $4,$5,$6}' /proc/self/mountinfo
+if test -w /sys/fs/cgroup; then echo CGROUP_WRITABLE; else echo CGROUP_READ_ONLY; fi
+PROBE
+)
+```
+
+Ожидаются IMAGE_ID_MATCH, лимиты 100000 100000 / 2147483648 / 4294967296, активный swap и только lo. Передать эти результаты и состояние cgroup (без секретов). Не открывать cgroup root на запись всему контейнеру для systemd. Успешная проверка не доказывает возможность systemd создавать дочерние cgroup и не запускает сутки наблюдения. При read-only требуется отдельный безопасный делегированный runtime либо статус BLOCKED.
