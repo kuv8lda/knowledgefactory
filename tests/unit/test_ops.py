@@ -149,3 +149,87 @@ def test_killed_child_does_not_checkpoint_partial_valid_vtt():
         fetch_cued_transcript(
             "https://www.youtube.com/watch?v=abcdefghijk", AppSettings(), download=download
         )
+
+
+def test_lost_interval_requires_complete_history_and_operator_decision(tmp_path):
+    from knowledge_factory.core.operations import Receipt
+    from knowledge_factory.ops.recovery import reconcile, refence
+
+    path = tmp_path / "queue.sqlite3"
+    tariff = Tariff("v1", "fixture", 1, 0, 1)
+    paid = OperationRequest("old", "extract", "hash", tariff, 5, 0, archive=True)
+    send = Mock(return_value=Receipt("provider:one", 4, {}))
+    with SQLiteStore(path) as db:
+        ledger = OperationLedger(db)
+        ledger.configure("archive", 50)
+        old = create_backup(path, tmp_path / "before")
+        ledger.execute(paid, send)
+        later = create_backup(path, tmp_path / "recovered")
+    stale = restore_backup(old.directory, tmp_path / "stale").directory
+    current = restore_backup(later.directory, tmp_path / "candidate").directory
+    history = {
+        "complete": True,
+        "through": time.time(),
+        "operations": [["old", "hash", "provider:one", 4]],
+        "issues": [],
+    }
+    with pytest.raises(ValueError, match="history"):
+        reconcile(stale, history)
+    with pytest.raises(ValueError, match="coverage"):
+        reconcile(current, {**history, "complete": False})
+    preview = reconcile(current, history)
+    with pytest.raises(ValueError, match="decision"):
+        reconcile(current, history, approve="wrong")
+    next_day = OperationRequest("next", "extract", "other", tariff, 5, 0, archive=True)
+    with SQLiteStore(current / "queue.sqlite3") as db:
+        assert db.connection.execute("SELECT COUNT(*) FROM restore_fence").fetchone()[0] == 1
+        with db.connection:
+            db.connection.execute(
+                "CREATE TRIGGER interrupt BEFORE DELETE ON restore_fence "
+                "BEGIN SELECT RAISE(ABORT, 'interrupted'); END"
+            )
+    with pytest.raises(sqlite3.IntegrityError, match="interrupted"):
+        reconcile(current, history, approve=preview)
+    with SQLiteStore(current / "queue.sqlite3") as db, db.connection:
+        assert not db.connection.execute("SELECT 1 FROM restore_decisions").fetchone()
+        assert db.connection.execute("SELECT 1 FROM restore_fence").fetchone()
+        db.connection.execute("DROP TRIGGER interrupt")
+    reconcile(current, history, approve=preview)
+    with SQLiteStore(current / "queue.sqlite3") as db:
+        ledger = OperationLedger(db)
+        ledger.execute(paid, send)
+        send.return_value = Receipt("provider:two", 4, {})
+        ledger.execute(next_day, send)
+        ledger.execute(next_day, send)
+        assert ledger.totals("archive")["spent"] == 8
+    refence(current)
+    with SQLiteStore(current / "queue.sqlite3") as db:
+        with pytest.raises(OperationBlockedError, match="restore"):
+            OperationLedger(db).execute(
+                OperationRequest("later", "extract", "later", tariff, 5, 0, archive=True), send
+            )
+    assert send.call_count == 2
+
+
+def test_recovery_cli_preview_is_private_and_never_opens_the_gate(tmp_path, capsys):
+    import json
+
+    from knowledge_factory.__main__ import main
+
+    path = tmp_path / "queue.sqlite3"
+    with SQLiteStore(path):
+        snapshot = create_backup(path, tmp_path / "snapshot")
+    root = restore_backup(snapshot.directory, tmp_path / "candidate").directory
+    history = tmp_path / "history.json"
+    history.touch(mode=0o600)
+    history.write_text(
+        json.dumps({"through": time.time(), "complete": True, "operations": [], "issues": []})
+    )
+    args = ["reconcile", str(root), "--history", str(history)]
+    assert main(args) == 0
+    digest = capsys.readouterr().out.strip()
+    assert len(digest) == 64
+    with SQLiteStore(root / "queue.sqlite3", read_only=True) as db:
+        assert db.connection.execute("SELECT 1 FROM restore_fence").fetchone()
+    assert main([*args, "--approve", digest]) == 0
+    assert main(["reconcile", str(root), "--refence"]) == 0

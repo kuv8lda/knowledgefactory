@@ -291,8 +291,12 @@ _MIGRATIONS = {
     9: _SCHEMA_V10,
     10: _SCHEMA_V11,
     11: _SCHEMA_V12,
+    12: (
+        "CREATE TABLE restore_decisions (at REAL NOT NULL, action TEXT NOT NULL,"
+        " evidence_hash TEXT, operation_count INTEGER NOT NULL)",
+    ),
 }
-_SCHEMA_VERSION = 12
+_SCHEMA_VERSION = 13
 _NEXT = {
     "pending": "fetched",
     "fetched": "quick_done",

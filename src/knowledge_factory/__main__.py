@@ -712,6 +712,40 @@ def _cmd_restore(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_reconcile(args: argparse.Namespace) -> int:
+    from .ops.recovery import RecoveryBlockedError, reconcile, refence
+    from .pipeline.worker import exclusive_worker
+
+    directory = Path(args.directory)
+    if not directory.is_dir():
+        raise ValueError("restored directory required")
+    if args.refence:
+        if args.approve or args.history:
+            raise ValueError("refence is a separate action")
+        with exclusive_worker(directory / "factory.lock"):
+            refence(directory)
+        print("fenced")
+        return 0
+    if not args.history:
+        print("BLOCKED independent history required", file=sys.stderr)
+        return 1
+    history_path = Path(args.history)
+    if history_path.is_symlink() or history_path.stat().st_mode & 0o077:
+        raise ValueError("history must be private")
+    history = json.loads(history_path.read_text())
+    try:
+        if args.approve is None:
+            print(reconcile(directory, history))
+        else:
+            with exclusive_worker(directory / "factory.lock"):
+                reconcile(directory, history, approve=args.approve)
+            print("reconciled")
+    except RecoveryBlockedError as error:
+        print(f"BLOCKED {error}", file=sys.stderr)
+        return 1
+    return 0
+
+
 def _cmd_monitor(args: argparse.Namespace) -> int:
     import os
     import subprocess
@@ -855,6 +889,14 @@ def _build_parser() -> argparse.ArgumentParser:
     sp.add_argument("destination")
     sp.set_defaults(func=_cmd_restore)
 
+    sp = sub.add_parser("reconcile", help="Preview or approve an offline restore audit")
+    sp.add_argument("directory")
+    sp.add_argument("--history")
+    decision = sp.add_mutually_exclusive_group()
+    decision.add_argument("--approve", metavar="PREVIEW_SHA256")
+    decision.add_argument("--refence", action="store_true")
+    sp.set_defaults(func=_cmd_reconcile)
+
     sp = sub.add_parser("monitor", help="Observe worker health and deduplicate alerts")
     sp.add_argument("--once", action="store_true")
     sp.add_argument("--interval", type=float, default=30)
@@ -889,6 +931,7 @@ def main(argv: list[str] | None = None) -> int:
             _cmd_transcript,
             _cmd_backup,
             _cmd_restore,
+            _cmd_reconcile,
             _cmd_monitor,
             _cmd_doctor,
         ):

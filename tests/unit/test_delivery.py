@@ -353,3 +353,69 @@ def test_backup_media_must_be_present_private_and_match_its_receipt(tmp_path, en
     archived.unlink()
     with pytest.raises(ValueError, match="audio"):
         restore_backup(backup.directory, tmp_path / "lost")
+
+
+def test_reconciled_delivery_is_not_sent_again_on_the_next_run(tmp_path, encoded):
+    import time
+
+    from knowledge_factory.core.operations import request_fingerprint
+    from knowledge_factory.ops.backup import create_backup, restore_backup
+    from knowledge_factory.ops.recovery import reconcile
+    from knowledge_factory.pipeline.digest import SCRIPT_VERSION
+
+    path = tmp_path / "queue.sqlite3"
+    wire = _mock(encoded)
+    with SQLiteStore(path) as db:
+        _setup(db)
+        row = db.connection.execute("SELECT public_json,script FROM daily_digests").fetchone()
+        script_hash = request_fingerprint(row["script"])
+        public = json.loads(row["public_json"])
+        public.update(script_version=SCRIPT_VERSION, script_hash=script_hash)
+        with db.connection:
+            db.connection.execute("UPDATE daily_digests SET public_json=?", (json.dumps(public),))
+        before = create_backup(path, tmp_path / "before")
+        worker = DeliveryWorker(db, wire, tmp_path / "audio")
+        assert [_step(worker) for _ in range(3)] == ["audio", "page", "delivered"]
+        after = create_backup(path, tmp_path / "after")
+        # Simulate the independent records retained outside the lost volume.
+        hashes = dict(db.connection.execute("SELECT operation_key,request_hash FROM operations"))
+        digest = db.connection.execute("SELECT audio_sha FROM delivery_jobs").fetchone()[0]
+    stale = restore_backup(before.directory, tmp_path / "stale").directory
+    current = restore_backup(after.directory, tmp_path / "candidate").directory
+    history = {
+        "complete": True,
+        "through": time.time(),
+        "operations": [
+            [key, hashes[key], receipt, cost]
+            for key, receipt, cost in (
+                (f"{ISSUE}:page", f"telegraph:{URL}", 0),
+                (f"{ISSUE}:telegram", f"telegram:{CHAT}:17", 0),
+                (f"{ISSUE}:tts", "tts:speech-fixture", 5),
+            )
+        ],
+        "issues": [[ISSUE, SCRIPT_VERSION, script_hash, digest, URL, 17]],
+    }
+    with pytest.raises(ValueError, match="history"):
+        reconcile(stale, history)
+    approval = reconcile(current, history)
+    reconcile(current, history, approve=approval)
+    with SQLiteStore(current / "queue.sqlite3") as db:
+        worker = DeliveryWorker(db, wire, current / "audio")
+        assert _step(worker) == "delivered"
+        next_id = "2" * 64
+        with db.connection:
+            db.connection.execute(
+                "INSERT INTO daily_digests SELECT ?, '2026-01-02', timezone, public_json, "
+                "script, NULL FROM daily_digests WHERE issue_id=?",
+                (next_id, ISSUE),
+            )
+        wire.synthesize.return_value = AudioReply("speech-next", encoded, 5)
+        wire.create_page.return_value = URL + "-next"
+        wire.send_audio.return_value = 18
+        assert [worker.step(next_id, CHAT, VOICE, TARIFF) for _ in range(4)] == [
+            "audio",
+            "page",
+            "delivered",
+            "delivered",
+        ]
+    assert wire.synthesize.call_count == wire.create_page.call_count == wire.send_audio.call_count == 2
