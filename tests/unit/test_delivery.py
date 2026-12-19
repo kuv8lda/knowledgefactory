@@ -2,6 +2,7 @@
 
 import json
 import subprocess
+from dataclasses import asdict, replace
 from datetime import UTC, datetime
 from unittest.mock import Mock
 
@@ -11,10 +12,12 @@ from imageio_ffmpeg import get_ffmpeg_exe
 
 from knowledge_factory.core.operations import OperationBlockedError, OperationLedger, Tariff
 from knowledge_factory.core.sqlite_store import SQLiteStore
+from knowledge_factory.pipeline import delivery
 from knowledge_factory.pipeline.delivery import (
     AudioReply,
     DeliveryWorker,
     HttpDeliveryTransport,
+    SpeechRoute,
     verified_audio,
 )
 
@@ -23,6 +26,20 @@ CHAT = "-1001234567890"
 VOICE = "fixture-voice"
 URL = "https://telegra.ph/Synthetic-Issue-01"
 TARIFF = Tariff("fixture-v1", "fixture-tts", 1, 0, 1)
+
+
+@pytest.fixture(autouse=True)
+def reviewed(monkeypatch):
+    route = SpeechRoute(
+        **asdict(TARIFF),
+        unit="unicode_codepoint",
+        voice=VOICE,
+        speed=None,
+        max_input=5000,
+        expires_at=4_000_000_000,
+    )
+    monkeypatch.setattr(delivery, "REVIEWED_SPEECH", route)
+    return route
 
 
 def _encode(path, seconds):
@@ -196,7 +213,10 @@ def test_committed_receipt_survives_crash_before_local_phase_write(
     )
 
 
-def test_raw_speech_response_without_vendor_id_keeps_reserve_and_reuses_audio(tmp_path, encoded):
+def test_raw_speech_response_without_vendor_id_keeps_reserve_and_reuses_audio(
+    tmp_path, encoded, reviewed, monkeypatch
+):
+    monkeypatch.setattr(delivery, "REVIEWED_SPEECH", replace(reviewed, speed=0.85))
     seen = []
 
     def audio_response(request):
@@ -227,3 +247,88 @@ def test_raw_speech_response_without_vendor_id_keeps_reserve_and_reuses_audio(tm
             db.connection.execute("UPDATE delivery_jobs SET audio_sha=NULL,audio_seconds=NULL")
         assert _step(worker) == "audio"
         assert len(seen) == 1
+        assert seen[0]["provider"] == {"only": ["deepinfra"], "allow_fallbacks": False}
+        with pytest.raises(OperationBlockedError, match="charge"):
+            _step(worker)
+        row = db.connection.execute("SELECT * FROM operations").fetchone()
+        assert json.loads(row["tariff_json"])["unit"] == "unicode_codepoint"
+        assert row["input_units"] == row["reserve_nanos"] == 28
+        assert row["output_units"] == 0
+        key = row["operation_key"]
+        with pytest.raises(OperationBlockedError):
+            worker.ledger.reconcile_speech(key, "wrong", "gen-a", 5)
+        for _ in range(2):
+            worker.ledger.reconcile_speech(key, row["request_hash"], "gen-a", 5)
+        assert worker.ledger.charge_confirmed(key)
+        with pytest.raises(OperationBlockedError):
+            worker.ledger.reconcile_speech(key, row["request_hash"], "gen-a", 6)
+        assert len(seen) == 1
+
+
+def test_unbounded_output_would_exceed_the_old_reserve(tmp_path):
+    from knowledge_factory.core.operations import BudgetBlockedError
+
+    paid = Tariff("v2", "fixture-tts", 1, 10, 1)
+    length = len("English synthetic narration.")
+    assert paid.quote(length, 0) == 28 < paid.quote(length, 100) == 1028
+    with SQLiteStore(tmp_path / "queue.sqlite3") as db:
+        _setup(db)
+        wire = Mock()
+        with pytest.raises(BudgetBlockedError):
+            DeliveryWorker(db, wire, tmp_path).step(ISSUE, CHAT, VOICE, paid)
+        assert not wire.mock_calls
+        assert db.connection.execute("SELECT COUNT(*) FROM operations").fetchone()[0] == 0
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        None,
+        {"input_nanos": 2},
+        {"unit": "tokens"},
+        {"provider": "fallback"},
+        {"voice": "other"},
+        {"max_input": 27},
+        {"expires_at": 0},
+        {"output_nanos": 1},
+    ],
+)
+def test_unreviewed_or_incompatible_route_stops_before_post(
+    tmp_path, reviewed, monkeypatch, change
+):
+    from knowledge_factory.core.operations import BudgetBlockedError
+
+    contract = None if change is None else replace(reviewed, **change)
+    monkeypatch.setattr(delivery, "REVIEWED_SPEECH", contract)
+    with SQLiteStore(tmp_path / "queue.sqlite3") as db:
+        _setup(db)
+        wire = Mock()
+        with pytest.raises(BudgetBlockedError):
+            _step(DeliveryWorker(db, wire, tmp_path))
+        assert not wire.mock_calls
+
+
+@pytest.mark.parametrize("bad", [b"not an mp3", b""])
+def test_invalid_paid_audio_never_reaches_page_or_chat(tmp_path, bad):
+    with SQLiteStore(tmp_path / "queue.sqlite3") as db:
+        _setup(db)
+        wire = _mock(bad)
+        worker = DeliveryWorker(db, wire, tmp_path)
+        assert _step(worker) == _step(worker) == "invalid_audio"
+        assert wire.synthesize.call_count == 1
+        assert db.connection.execute("SELECT actual_nanos FROM operations").fetchone()[0] == 5
+        wire.create_page.assert_not_called()
+        wire.send_audio.assert_not_called()
+
+
+def test_exact_byte_limit_is_decoded(tmp_path, encoded):
+    # Replace the ID3 tag with correctly sized padding, preserving the audio frames.
+    assert encoded.startswith(b"ID3")
+    size = sum(b << shift for b, shift in zip(encoded[6:10], (21, 14, 7, 0), strict=True))
+    frames = encoded[10 + size :]
+    padding = 5_000_000 - 10 - len(frames)
+    header = b"ID3\x04\x00\x00" + bytes((padding >> shift) & 127 for shift in (21, 14, 7, 0))
+    path = tmp_path / "limit.mp3"
+    path.write_bytes(header + bytes(padding) + frames)
+    assert path.stat().st_size == 5_000_000
+    assert verified_audio(path) == pytest.approx(320, abs=0.01)

@@ -241,3 +241,23 @@ def test_known_result_with_unconfirmed_invoice_holds_full_reserve(tmp_path):
         assert ledger.totals("archive")["reserved"] == 70
         ledger.settle(planned.key, Receipt(provisional.id, 50, provisional.result))
         assert ledger.totals("archive") == {"spent": 50, "reserved": 0, "ordinary": 50}
+
+
+def test_speech_bills_are_unique_and_an_overrun_halts_the_next_operation(tmp_path):
+    with SQLiteStore(tmp_path / "queue.sqlite3") as db:
+        ledger = OperationLedger(db)
+        ledger.configure("2026-01", 100)
+        for key in ("first", "second"):
+            plan = OperationRequest(key, "tts", key, Tariff("v1", "fixture", 1, 0, 1), 10, 0)
+            ledger.prepare(plan, now=JAN)
+            ledger.claim_send(key, now=JAN)
+            ledger.settle(key, Receipt(f"tts-artifact:{key}", None, {"invalid": True}))
+        ledger.reconcile_speech("first", "first", "gen-a", 5)
+        with pytest.raises(OperationBlockedError):
+            ledger.reconcile_speech("second", "second", "gen-a", 5)
+        assert ledger.totals("2026-01")["reserved"] == 10
+        ledger.reconcile_speech("second", "second", "gen-b", 12)
+        assert not ledger.charge_confirmed("second")
+        assert ledger.totals("2026-01")["spent"] == 17
+        with pytest.raises(BudgetBlockedError, match="exceeded"):
+            ledger.prepare(request("third", 1), now=JAN)

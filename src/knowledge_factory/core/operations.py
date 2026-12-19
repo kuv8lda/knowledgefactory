@@ -293,6 +293,48 @@ class OperationLedger:
                 (receipt.id, actual, result, now, key),
             )
 
+    def charge_confirmed(self, key: str) -> bool:
+        row = self._get(key)
+        return bool(
+            row["state"] == "settled"
+            and row["actual_nanos"] is not None
+            and row["actual_nanos"] <= row["reserve_nanos"]
+            and not row["receipt_id"].startswith("tts-artifact:")
+        )
+
+    def reconcile_speech(
+        self, key: str, request_hash: str, generation_id: str, actual_nanos: int
+    ) -> None:
+        """Match a separately checked bill, including audio received without a provider ID."""
+        actual = _money_amount(actual_nanos)
+        if not generation_id.strip() or len(generation_id) > 256:
+            raise ValueError("provider generation ID required")
+        receipt_id = f"tts:{generation_id}"
+        with self.connection:
+            self.connection.execute("BEGIN IMMEDIATE")
+            row = self._get(key)
+            if (
+                row["stage"] != "tts"
+                or row["state"] != "settled"
+                or request_hash != row["request_hash"]
+                or (row["actual_nanos"] is not None and row["actual_nanos"] != actual)
+                or (
+                    row["receipt_id"] != receipt_id
+                    and not row["receipt_id"].startswith("tts-artifact:")
+                )
+                or self.connection.execute(
+                    "SELECT 1 FROM operations WHERE receipt_id=? AND operation_key<>?",
+                    (receipt_id, key),
+                ).fetchone()
+            ):
+                raise OperationBlockedError("speech bill does not match the recorded intent")
+            if row["receipt_id"] != receipt_id or row["actual_nanos"] is None:
+                self.connection.execute(
+                    "UPDATE operations SET receipt_id=?,actual_nanos=?,updated_at=? "
+                    "WHERE operation_key=?",
+                    (receipt_id, actual, time.time(), key),
+                )
+
     def reject(
         self, key: str, refusal: ProviderRejectionError, *, now: float | None = None
     ) -> None:

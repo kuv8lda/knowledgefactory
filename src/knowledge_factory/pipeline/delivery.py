@@ -8,7 +8,8 @@ import os
 import re
 import subprocess
 import tempfile
-from dataclasses import dataclass
+import time
+from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Protocol
 
@@ -16,6 +17,7 @@ import httpx
 from imageio_ffmpeg import get_ffmpeg_exe
 
 from ..core.operations import (
+    BudgetBlockedError,
     OperationBlockedError,
     OperationLedger,
     OperationRequest,
@@ -34,6 +36,48 @@ _DECODE_RATE = 8_000
 _PAGE = re.compile(r"https://telegra\.ph/[A-Za-z0-9_-]{1,256}\Z")
 _VIDEO_LINK = re.compile(r"https://www\.youtube\.com/watch\?v=[A-Za-z0-9_-]{11}&t=[0-9]+s\Z")
 _ISSUE_ID = re.compile(r"[a-f0-9]{64}\Z")
+
+
+@dataclass(frozen=True, kw_only=True)
+class SpeechRoute(Tariff):
+    """Reviewed account terms. Never load this approval from an operator price proposal."""
+
+    voice: str
+    speed: float | None
+    unit: str
+    max_input: int
+    expires_at: float
+    provider: str = "deepinfra"
+    format: str = "mp3"
+
+
+# No live contract has been verified. Tests install a temporary synthetic contract.
+REVIEWED_SPEECH: SpeechRoute | None = None
+
+
+def _speech_terms(
+    model: str, voice: str, speed: float | None, script: str, tariff: Tariff | None = None
+) -> SpeechRoute:
+    route = REVIEWED_SPEECH
+    if (
+        route is None
+        or route.model != model
+        or route.provider != "deepinfra"
+        or route.format != "mp3"
+        or route.unit != "unicode_codepoint"
+        or route.voice != voice
+        or route.speed != speed
+        or not route.expires_at > time.time()
+        or not 0 < len(script) <= route.max_input
+        or route.input_nanos <= 0
+        or route.output_nanos != 0
+    ):
+        raise BudgetBlockedError("no verified speech route or bound for this input")
+    if tariff is not None and any(
+        getattr(route, field) != value for field, value in asdict(tariff).items()
+    ):
+        raise BudgetBlockedError("speech price differs from reviewed terms")
+    return route
 
 
 @dataclass(frozen=True)
@@ -157,6 +201,7 @@ class DeliveryWorker:
         self.ledger = OperationLedger(queue)
         self.transport = transport
         self.directory = directory
+        self.speech_speed = speech_speed
         self.speech_parameters = [] if speech_speed is None else [speech_speed]
 
     def step(self, issue_id: str, recipient: str, voice: str, tariff: Tariff) -> str:
@@ -183,11 +228,14 @@ class DeliveryWorker:
             ).fetchone()
             if job["target_hash"] != target:
                 raise OperationBlockedError("delivery target differs from the frozen issue")
+            terms = None
+            if job["audio_sha"] is None:
+                terms = _speech_terms(tariff.model, voice, self.speech_speed, issue["script"], tariff)
         if job["message_id"] is not None:
             return "delivered"
         path = self.directory / f"{issue_id}.mp3"
         title = f"Knowledge Factory | {issue['local_date']}"
-        if job["audio_sha"] is None:
+        if terms is not None:
             script = issue["script"]
             expected = json.loads(issue["public_json"]).get("script_hash")
             if expected is not None and expected != request_fingerprint(script):
@@ -196,7 +244,7 @@ class DeliveryWorker:
                 f"{issue_id}:tts",
                 "tts",
                 request_fingerprint([voice, script, *self.speech_parameters]),
-                tariff,
+                terms,
                 len(script),
                 0,
                 priority=True,
@@ -215,6 +263,8 @@ class DeliveryWorker:
                 )
             return "audio"
         self._assert_audio(path, job["audio_sha"])
+        if not self.ledger.charge_confirmed(f"{issue_id}:tts"):
+            raise OperationBlockedError("audio charge requires reconciliation")
         if job["page_url"] is None:
             nodes = page_nodes(json.loads(issue["public_json"]))
             intent = OperationRequest(
@@ -264,16 +314,17 @@ class DeliveryWorker:
     def _audio_receipt(path: Path, response: AudioReply) -> Receipt:
         sha = hashlib.sha256(response.mp3).hexdigest()
         receipt_id = f"tts:{response.id}" if response.id else f"tts-artifact:{path.stem}:{sha}"
+        actual = response.actual_nanos if response.id else None
         if not 0 < len(response.mp3) <= MP3_MAX_BYTES:
-            return Receipt(receipt_id, response.actual_nanos, {"invalid": True})
+            return Receipt(receipt_id, actual, {"invalid": True})
         _atomic_audio(path, response.mp3)
         try:
             seconds = verified_audio(path)
         except (ValueError, subprocess.TimeoutExpired):
-            return Receipt(receipt_id, response.actual_nanos, {"invalid": True})
+            return Receipt(receipt_id, actual, {"invalid": True})
         return Receipt(
             receipt_id,
-            response.actual_nanos,
+            actual,
             {"sha256": sha, "seconds": seconds},
         )
 
@@ -356,7 +407,9 @@ class HttpDeliveryTransport:
             raise ValueError("delivery response is indeterminate")
 
     def synthesize(self, model: str, voice: str, script: str) -> AudioReply:
+        route = _speech_terms(model, voice, self.speech_speed, script)
         body: dict[str, Any] = {
+            "provider": {"only": [route.provider], "allow_fallbacks": False},
             "model": model,
             "input": script,
             "voice": voice,
@@ -377,9 +430,7 @@ class HttpDeliveryTransport:
                 data.extend(block)
                 if len(data) > MP3_MAX_BYTES:
                     raise ValueError("speech artifact exceeds delivery size limit")
-            receipt_id = response.headers.get("x-generation-id") or response.headers.get(
-                "x-request-id"
-            )
+            receipt_id = response.headers.get("x-generation-id")
             return AudioReply(receipt_id or "", bytes(data))
 
     def create_page(self, title: str, nodes: list[dict[str, Any]]) -> str:

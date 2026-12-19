@@ -14,7 +14,7 @@ from knowledge_factory.core.llm import LlmClient
 from knowledge_factory.core.sqlite_store import SQLiteStore
 from knowledge_factory.ingest import youtube
 from knowledge_factory.ops.backup import create_backup, restore_backup
-from knowledge_factory.pipeline import semantic, worker
+from knowledge_factory.pipeline import delivery, semantic, worker
 from knowledge_factory.pipeline.delivery import AudioReply, DeliveryWorker
 
 IDS = {name: f"v{i:010d}" for i, name in enumerate(("A", "A2", "B", "C", "D", "E", "F", "G"))}
@@ -51,7 +51,7 @@ def _configure(tmp_path, monkeypatch, encoded):
                         "model": f"fixture-{stage}",
                         "tariff_version": "test-1",
                         "input_usd": "0.10",
-                        "output_usd": "0.10",
+                        "output_usd": "0" if stage == "tts" else "0.10",
                     }
                     for stage in ("quick", "embedding", "extract", "delta", "tts")
                 },
@@ -194,6 +194,18 @@ def _configure(tmp_path, monkeypatch, encoded):
         create_page=Mock(return_value="https://telegra.ph/Synthetic-Personal"),
         send_audio=Mock(side_effect=TimeoutError("lost synthetic result")),
     )
+    route = delivery.SpeechRoute(
+        "test-1",
+        "fixture-tts",
+        100_000_000,
+        0,
+        unit="unicode_codepoint",
+        voice=VOICE,
+        speed=None,
+        max_input=5000,
+        expires_at=4_000_000_000,
+    )
+    monkeypatch.setattr(delivery, "REVIEWED_SPEECH", route)
     monkeypatch.setattr(worker, "HttpDeliveryTransport", lambda *a, **k: wire)
     return plan_path, wire, calls
 
@@ -231,6 +243,9 @@ def test_a_to_g_cli_repeat_and_fenced_restore(tmp_path, monkeypatch, encoded):
             row = db.connection.execute("SELECT issue_id,public_json FROM daily_digests").fetchone()
             assert "PRIVATE_FIXTURE_GOAL" not in row["public_json"]
             issue_id = row["issue_id"]
+            script = db.connection.execute("SELECT script FROM daily_digests").fetchone()[0]
+            assert wire.synthesize.call_args.args[2] == script
+            assert "PRIVATE_FIXTURE_GOAL" not in script
         saved = create_backup(db_path, tmp_path / "snapshot")
         restore_root = tmp_path / "restored-home"
         (restore_root / "data").mkdir(parents=True)
