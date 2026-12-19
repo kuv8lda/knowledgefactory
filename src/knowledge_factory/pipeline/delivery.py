@@ -116,33 +116,29 @@ def _atomic_audio(path: Path, data: bytes) -> None:
 def page_nodes(public: dict[str, Any]) -> list[dict[str, Any]]:
     nodes: list[dict[str, Any]] = []
     for card in public["cards"]:
-        evidence = card["evidence"]
-        if evidence["verified"] not in ("verified", "verified_fuzzy") or not _VIDEO_LINK.fullmatch(
-            evidence["url"]
-        ):
-            raise ValueError("public issue contains evidence without an approved source link")
         nodes.extend(
             [
                 {"tag": "h3", "children": [card["name"]]},
                 {"tag": "p", "children": [card["structure"]]},
                 {"tag": "p", "children": [f"Condition: {card['condition']}"]},
                 {"tag": "p", "children": [f"Limit: {card['limit']}"]},
-                {"tag": "blockquote", "children": [evidence["text"]]},
-                {
-                    "tag": "p",
-                    "children": [
-                        {
-                            "tag": "a",
-                            "attrs": {"href": evidence["url"]},
-                            "children": [f"Source at {evidence['start']:.1f} seconds"],
-                        }
-                    ],
-                },
             ]
         )
+        for evidence in [card["evidence"], *card.get("additional_evidence", [])]:
+            if evidence["verified"] not in ("verified", "verified_fuzzy") or not _VIDEO_LINK.fullmatch(
+                evidence["url"]
+            ):
+                raise ValueError("public issue contains evidence without an approved source link")
+            nodes.append({"tag": "blockquote", "children": [evidence["text"]]})
+            link = {
+                "tag": "a",
+                "attrs": {"href": evidence["url"]},
+                "children": [f"Source at {evidence['start']:.1f} seconds"],
+            }
+            nodes.append({"tag": "p", "children": [link]})
     if not nodes:
         raise ValueError("issue has no verified public material")
-    question = public.get("transfer_question")
+    question = public.get("question", public.get("transfer_question"))
     if isinstance(question, str) and question:
         nodes.append({"tag": "p", "children": [question]})
     return nodes
@@ -193,6 +189,9 @@ class DeliveryWorker:
         title = f"Knowledge Factory | {issue['local_date']}"
         if job["audio_sha"] is None:
             script = issue["script"]
+            expected = json.loads(issue["public_json"]).get("script_hash")
+            if expected is not None and expected != request_fingerprint(script):
+                raise OperationBlockedError("frozen script changed")
             intent = OperationRequest(
                 f"{issue_id}:tts",
                 "tts",

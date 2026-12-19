@@ -8,6 +8,7 @@ from collections.abc import Iterator, Sequence
 from dataclasses import dataclass
 from difflib import SequenceMatcher
 from itertools import groupby
+from typing import Protocol
 
 # Keep existing request identities stable, including uncertain provider submissions.
 ALGORITHM = "cue-quote-v1"
@@ -136,7 +137,12 @@ def _guards(tokens: Sequence[Token]) -> tuple[tuple[str, ...], tuple[tuple[str, 
     return negatives, numbers
 
 
-def supports_numeric_details(statement: str, quotes: Sequence[VerifiedQuote]) -> bool:
+class QuoteText(Protocol):
+    @property
+    def text(self) -> str: ...
+
+
+def supports_numeric_details(statement: str, quotes: Sequence[QuoteText]) -> bool:
     """Keep quantitative details grounded in the matched source text."""
     numbers = {detail for quote in quotes for detail in _guards(_tokens(quote.text))[1]}
     return all(detail in numbers for detail in _guards(_tokens(statement))[1])

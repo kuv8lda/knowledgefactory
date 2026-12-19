@@ -680,6 +680,21 @@ def _cmd_doctor(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_transcript(args: argparse.Namespace) -> int:
+    from .core.sqlite_store import SQLiteStore
+
+    root = _paths.get_home(create=False)
+    path = Path(args.database) if args.database else root / "data" / "state" / "queue.sqlite3"
+    with SQLiteStore(path, read_only=True) as db:
+        row = db.connection.execute(
+            "SELECT script FROM daily_digests WHERE local_date=?", (args.date,)
+        ).fetchone()
+        if row is None:
+            raise ValueError("no frozen issue on that date")
+        sys.stdout.write(row["script"])
+    return 0
+
+
 def _cmd_backup(args: argparse.Namespace) -> int:
     from .ops.backup import create_backup
 
@@ -825,6 +840,11 @@ def _build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--plan")
     sp.set_defaults(func=_cmd_doctor)
 
+    sp = sub.add_parser("transcript", help="Read the private frozen narration for a local date")
+    sp.add_argument("date", help="YYYY-MM-DD")
+    sp.add_argument("--database")
+    sp.set_defaults(func=_cmd_transcript)
+
     sp = sub.add_parser("backup", help="Create a private SQLite online backup")
     sp.add_argument("destination")
     sp.add_argument("--database")
@@ -866,6 +886,7 @@ def main(argv: list[str] | None = None) -> int:
     try:
         if args.command not in ("pdi", "research") and args.func not in (
             _cmd_queue_status,
+            _cmd_transcript,
             _cmd_backup,
             _cmd_restore,
             _cmd_monitor,

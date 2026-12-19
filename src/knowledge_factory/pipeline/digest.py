@@ -14,7 +14,7 @@ from zoneinfo import ZoneInfo
 from pydantic import Field, model_validator
 
 from ..core.operations import canonical_json, request_fingerprint
-from .evidence import PROOF_VERSION
+from .evidence import PROOF_VERSION, supports_numeric_details
 from .extract import Statement, StrictModel
 from .quick import Domain, Tag
 
@@ -58,6 +58,7 @@ class Source:
     checked_at: float
     cluster: str
     relation: str | None
+    revision: str
 
     @property
     def url(self) -> str:
@@ -73,6 +74,10 @@ class Card:
     conditions: tuple[str, ...]
     limits: tuple[str, ...]
     causal_status: str
+    alternatives: tuple[str, ...]
+    scope: tuple[str, ...]
+    prediction: str | None
+    refutation: str | None
     tags: tuple[str, ...]
     sources: tuple[Source, ...]
 
@@ -80,7 +85,7 @@ class Card:
 def _cards(queue: SQLiteStore) -> list[Card]:
     records: dict[str, tuple[Any, dict[str, Any], list[Source]]] = {}
     for row in queue.connection.execute(
-        "SELECT m.id,m.statement,m.payload_json,p.video_id,p.quote,p.checked_at,e.verification_status,"
+        "SELECT m.id,m.statement,m.payload_json,p.video_id,p.revision,p.quote,p.checked_at,e.verification_status,"
         "a.start_sec,b.end_sec,q.payload_json -> '$.quick.tags' AS tags, "
         "coalesce((SELECT c.representative_id FROM cluster_members c WHERE c.video_id=p.video_id "
         "ORDER BY c.rowid LIMIT 1),p.video_id) AS cluster, "
@@ -112,6 +117,7 @@ def _cards(queue: SQLiteStore) -> list[Card]:
                 row["checked_at"],
                 row["cluster"],
                 row["relation"],
+                row["revision"],
             )
         )
     return [
@@ -123,6 +129,10 @@ def _cards(queue: SQLiteStore) -> list[Card]:
             tuple(payload["preconditions"]),
             tuple(payload["failure_modes"]),
             payload["causal_status"],
+            tuple(payload.get("alternative_explanations", [])),
+            tuple(payload.get("scope_conditions", [])),
+            payload.get("testable_prediction"),
+            payload.get("possible_refutation"),
             tuple(json.loads(row["tags"] or "[]")),
             tuple(sources),
         )
@@ -212,92 +222,103 @@ def _weekly(cards: list[Card], today: date, zone: ZoneInfo, domains: set[str]) -
     }
 
 
+SCRIPT_VERSION = "source-story-v2"
+_UNSAFE = re.compile(
+    r"(?i)https?://|<[^>]+>|(?:ignore|disregard|override)\b.{0,60}\b(?:instructions?|schema|prompt)"
+    r"|(?:reveal|print|return)\b.{0,40}\b(?:secrets?|profile|credentials?)"
+)
+
+
+def _primary(card: Card) -> list[Source]:
+    return [s for s in card.sources if s.relation is None]
+
+
+def _eligible(card: Card) -> bool:
+    # Speech is plain text. Never interpret cues as markup or instructions.
+    sources = _primary(card)
+    details = (
+        card.name,
+        card.structure,
+        *card.conditions,
+        *card.limits,
+        *card.alternatives,
+        *card.scope,
+        card.prediction or "",
+        card.refutation or "",
+    )
+    if not sources or not all(text.isascii() for text in details):
+        return False
+    text_fields = [*details, *(s.text for s in sources)]
+    if any(_UNSAFE.search(text) or "?" in text for text in text_fields):
+        return False
+    return any(s.text.isascii() for s in sources) and supports_numeric_details(
+        " ".join(details), sources
+    )
+
+
+def _proof(source: Source) -> dict[str, Any]:
+    return {
+        "text": source.text,
+        "start": source.start,
+        "end": source.end,
+        "url": source.url,
+        "verified": source.verified,
+        "revision": source.revision,
+    }
+
+
 def _public_card(card: Card) -> dict[str, Any]:
-    source = next(item for item in card.sources if item.relation is None)
+    evidence = [_proof(s) for s in _primary(card)]
     return {
         "id": card.id,
         "name": card.name,
         "structure": card.structure,
         "domain": card.domain,
-        "condition": card.conditions[0],
-        "limit": card.limits[0],
+        "condition": " ".join(card.conditions + card.scope),
+        "limit": " ".join(card.limits),
         "causal_status": card.causal_status,
-        "evidence": {
-            "text": source.text,
-            "start": source.start,
-            "end": source.end,
-            "url": source.url,
-            "verified": source.verified,
-        },
+        "evidence": evidence[0],
+        "additional_evidence": evidence[1:],
     }
+
+
+def _story(card: Card) -> str:
+    lines = [f'“{s.text}”' for s in _primary(card) if s.text.isascii()]
+    stance = {
+        "unknown": "The cause is still open.",
+        "hypothesized": "Here is one possible explanation.",
+        "claimed": "The source offers this explanation.",
+    }
+    lines.extend([stance[card.causal_status], card.structure])
+    if card.alternatives:
+        lines.extend(["There is another possibility.", *card.alternatives])
+    lines.extend([f"What matters for {card.name.lower()} is the starting point.", *card.conditions])
+    lines.extend(card.scope)
+    if card.prediction:
+        lines.extend(["That suggests a prediction.", card.prediction])
+    lines.extend(["Now consider where that reasoning breaks down.", *card.limits])
+    if card.refutation:
+        lines.extend(["This would count against the explanation.", card.refutation])
+    return " ".join(line if line.endswith((".", "!", "”")) else line + "." for line in lines)
+
+
+def _question(first: Card, transfer: Card | None) -> str:
+    if transfer:
+        return (
+            f"Which condition, if any, would justify using {first.name} "
+            f"to explain the case of {transfer.name}?"
+        )
+    return f"What would change your decision if you suspected {first.name.lower()} in a new case?"
 
 
 def _script(main: list[Card], transfer: Card | None, age: int) -> str:
     paragraphs = []
     if age > 14:
         paragraphs.append(f"Attention profile last updated {age} days ago.")
-    paragraphs.append(
-        "Listen for the step that connects a cause and its outcome. A label can sound familiar "
-        "while concealing that connection. A useful explanation tells you what would have to "
-        "happen between the two and when you would expect the outcome to change. Keep those "
-        "ideas separate as you listen. When the source describes an example, ask what it "
-        "actually observed and which parts of the explanation were inferred afterwards. "
-        "The original words and the point where they occur are available on the reading page."
-    )
-    for card in main:
-        paragraphs.append(
-            f"Consider {card.name}. The source describes it this way. {card.structure} "
-            f"Look for this condition in the account. {card.conditions[0]} A limit is {card.limits[0]} "
-            "The condition tells you where to look for the proposed connection. The limit "
-            "gives you a case worth checking even if the explanation initially sounds right. "
-            "Picture the source's sequence of events without assuming that each later event "
-            "was caused by the earlier one. Where would you need an independent observation "
-            "to tell the difference? Hold that question as you consider the evidence."
-        )
-    paragraphs.append(
-        "A quotation can settle what the source said. The strength of the explanation also "
-        "depends on the observations behind it. If two accounts describe the same outcome, "
-        "consider whether they have identified separate causes or are only using different names "
-        "for the same intermediate step. An exception is particularly informative when the stated "
-        "condition held but the outcome still changed. It may show that another condition was "
-        "important or that the original account was too broad. You can leave that question open "
-        "if the passage does not give enough information."
-    )
-    paragraphs.append(
-        "When you look up the passage, start near the time shown beside the quote and continue "
-        "until the author finishes the thought. Listen for qualifiers about where it happened and "
-        "how the result was measured. If a qualifier changes the apparent claim, keep it attached to "
-        "the example. Check whether a second source contributes a separate observation or retells "
-        "the same one. That distinction changes how much you can learn from agreement between "
-        "the accounts. A missing comparison is a reason to suspend a conclusion."
-    )
-    if transfer is not None:
-        paragraphs.append(
-            f"Consider a second mechanism from {transfer.domain}. {transfer.structure} "
-            f"It depends on this condition. {transfer.conditions[0]} "
-            "Similarity between the outcomes is a starting point for comparison. Look for "
-            "the corresponding intermediate step. If one example relies on a condition that "
-            "has no counterpart in the other, the analogy may only work in a narrow setting. "
-            "Where would the condition behind today's main mechanism hold here, and what "
-            "would make the analogy fail?"
-        )
-    else:
-        paragraphs.append(
-            "Today's verified material did not supply a cross-domain example. Compare two "
-            "cases within the source's own setting. Think about changing only the condition "
-            "that the author called important. In one case it holds. In the other it does not. "
-            "What difference would you expect to see in the intermediate step? An outcome "
-            "that stays the same across both cases could mean the condition matters less than "
-            "the account suggests. It could also mean that the proposed comparison was incomplete."
-        )
-    paragraphs.append(
-        "If it is useful and safe, write down one point where the condition may apply in ordinary "
-        "work, along with a single observation that would make you change your mind. Choose a case "
-        "you can recognize from your own experience. Keep the observation close enough to the "
-        "proposed intermediate step that it could help distinguish two accounts of what happened. "
-        "If the condition cannot be observed in your setting, leave it as a question for the source "
-        "rather than making a decision from the analogy."
-    )
+    paragraphs.extend(_story(card) for card in main)
+    if transfer:
+        paragraphs.append(f"Now compare a case from {transfer.domain}. " + _story(transfer))
+    paragraphs.append(_question(main[0], transfer))
     return "\n\n".join(paragraphs)
 
 
@@ -336,11 +357,7 @@ def freeze_digest(
             )
         }
         # Delta context may contradict a mechanism. A primary proof must still be current.
-        eligible = [
-            card
-            for card in cards
-            if card.id not in rejected and any(source.relation is None for source in card.sources)
-        ]
+        eligible = [card for card in cards if card.id not in rejected and _eligible(card)]
         scores = {card.id: _score(card, profile.goals) for card in eligible}
         main = sorted(
             (card for card in eligible if scores[card.id]),
@@ -353,21 +370,27 @@ def freeze_digest(
             (card for card in eligible if not scores[card.id]),
             key=lambda card: (card.id in seen, card.id),
         )
-        transfer = candidates[0] if candidates else None
+        used = {s.video_id for card in main for s in _primary(card)}
+        transfer = next(
+            (card for card in candidates if all(s.video_id not in used for s in _primary(card))),
+            None,
+        )
         issue_cards = main + ([transfer] if transfer else [])
         reading_by_video: dict[str, str] = {}
         for card in issue_cards:
             for source in card.sources:
                 reading_by_video.setdefault(source.video_id, source.url)
         reading = list(reading_by_video.values())[:3]
+        script = _script(main, transfer, age)
         public = {
+            "script_version": SCRIPT_VERSION,
+            "script_hash": request_fingerprint(script),
             "date": today.isoformat(),
             "cards": [_public_card(card) for card in issue_cards],
             "reading": reading,
             "reading_shortfall": max(0, 2 - len(reading)),
-            "transfer_question": "Where would the same condition hold, and what would make the analogy fail?"
-            if transfer
-            else None,
+            "transfer_question": _question(main[0], transfer) if transfer else None,
+            "question": _question(main[0], transfer),
         }
         weekly = None
         if not queue.connection.execute(
@@ -385,7 +408,7 @@ def freeze_digest(
                 today.isoformat(),
                 timezone,
                 canonical_json(public),
-                _script(main, transfer, age),
+                script,
                 weekly,
             ),
         )
