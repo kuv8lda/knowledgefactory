@@ -195,6 +195,7 @@ class OperationLedger:
                         "operation key already identifies a different request"
                     )
                 return
+            self._check_restore()
             self._check_limit(period, quoted, request.priority)
             self.connection.execute(
                 "INSERT INTO operations (operation_key,period,stage,model,request_hash,tariff_json,"
@@ -202,6 +203,10 @@ class OperationLedger:
                 "VALUES (?,?,?,?,?,?,?,?,?,?,'prepared',?,?)",
                 (request.key, period, *identity, quoted, now, now),
             )
+
+    def _check_restore(self) -> None:
+        if self.connection.execute("SELECT 1 FROM restore_fence LIMIT 1").fetchone():
+            raise OperationBlockedError("restore requires external operation reconciliation")
 
     def _check_limit(self, period: str, additional_nanos: int, priority: bool) -> None:
         limit = self.connection.execute(
@@ -242,8 +247,7 @@ class OperationLedger:
                 return Receipt(
                     row["receipt_id"], row["actual_nanos"], json.loads(row["result_json"])
                 )
-            if self.connection.execute("SELECT 1 FROM restore_fence LIMIT 1").fetchone():
-                raise OperationBlockedError("restore requires external operation reconciliation")
+            self._check_restore()
             if row["state"] != "prepared" or row["next_attempt_at"] > now:
                 raise OperationBlockedError("operation is not eligible for submission")
             live_period = datetime.fromtimestamp(now, UTC).strftime("%Y-%m")

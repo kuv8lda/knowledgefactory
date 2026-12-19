@@ -169,9 +169,10 @@ def page_nodes(public: dict[str, Any]) -> list[dict[str, Any]]:
             ]
         )
         for evidence in [card["evidence"], *card.get("additional_evidence", [])]:
-            if evidence["verified"] not in ("verified", "verified_fuzzy") or not _VIDEO_LINK.fullmatch(
-                evidence["url"]
-            ):
+            if evidence["verified"] not in (
+                "verified",
+                "verified_fuzzy",
+            ) or not _VIDEO_LINK.fullmatch(evidence["url"]):
                 raise ValueError("public issue contains evidence without an approved source link")
             nodes.append({"tag": "blockquote", "children": [evidence["text"]]})
             link = {
@@ -230,7 +231,9 @@ class DeliveryWorker:
                 raise OperationBlockedError("delivery target differs from the frozen issue")
             terms = None
             if job["audio_sha"] is None:
-                terms = _speech_terms(tariff.model, voice, self.speech_speed, issue["script"], tariff)
+                terms = _speech_terms(
+                    tariff.model, voice, self.speech_speed, issue["script"], tariff
+                )
         if job["message_id"] is not None:
             return "delivered"
         path = self.directory / f"{issue_id}.mp3"
@@ -347,11 +350,13 @@ class DeliveryWorker:
     ) -> None:
         """Record an independently verified outgoing Telegram Audio receipt."""
         row = self.connection.execute(
-            "SELECT target_hash FROM delivery_jobs WHERE issue_id=?", (issue_id,)
+            "SELECT target_hash,page_url,message_id FROM delivery_jobs WHERE issue_id=?", (issue_id,)
         ).fetchone()
         if (
             row is None
             or row[0] != request_fingerprint([recipient, voice, model, *self.speech_parameters])
+            or not row["page_url"]
+            or row["message_id"] not in (None, message_id)
             or type(message_id) is not int
             or message_id <= 0
         ):
@@ -362,6 +367,14 @@ class DeliveryWorker:
             f"{issue_id}:telegram",
             Receipt(f"telegram:{recipient}:{message_id}", 0, {"message_id": message_id}),
         )
+
+        # A fenced worker cannot advance the local job, including for yesterday's issue.
+        # Repeating this same confirmation after a crash reuses the settled receipt.
+        with self.connection:
+            self.connection.execute(
+                "UPDATE delivery_jobs SET message_id=? WHERE issue_id=? AND message_id IS NULL",
+                (message_id, issue_id),
+            )
 
     @staticmethod
     def _assert_audio(path: Path, expected: str) -> None:

@@ -255,9 +255,12 @@ def test_a_to_g_cli_repeat_and_fenced_restore(tmp_path, monkeypatch, encoded):
             DeliveryWorker(db, wire, audio).confirm_audio_message(
                 issue_id, TARGET, VOICE, "fixture-tts", 117
             )
+        scan = Mock(side_effect=AssertionError("collection while fenced"))
+        monkeypatch.setattr(worker, "_scan", scan)
         monkeypatch.setenv("KNOWLEDGE_FACTORY_HOME", str(restore_root))
         paths.project_root.cache_clear()
         assert cli.main(["run", "--plan", str(plan)]) == 0
+        scan.assert_not_called()
         assert wire.send_audio.call_count == 1
         with SQLiteStore(restore_root / "data" / "state" / "queue.sqlite3") as db:
             assert (

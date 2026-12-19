@@ -208,6 +208,9 @@ def test_lost_interval_requires_complete_history_and_operator_decision(tmp_path)
             OperationLedger(db).execute(
                 OperationRequest("later", "extract", "later", tariff, 5, 0, archive=True), send
             )
+        assert not db.connection.execute(
+            "SELECT 1 FROM operations WHERE operation_key='later'"
+        ).fetchone()
     assert send.call_count == 2
 
 

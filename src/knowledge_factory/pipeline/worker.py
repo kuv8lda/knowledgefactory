@@ -268,6 +268,9 @@ def run_cycle(
 ) -> dict[str, object]:
     if limit < 1:
         raise ValueError("cycle limit must be positive")
+    if queue.connection.execute("SELECT 1 FROM restore_fence LIMIT 1").fetchone():
+        # Stop even unpriced collection and budget changes until the lost interval is closed.
+        return {"issue": {"status": "restore_fenced"}, "delivery": "blocked"}
     day = now.astimezone(ZoneInfo(plan.timezone)).date().isoformat()
     prices = {phase: price.as_tariff() for phase, price in plan.prices.items()}
     ledger = OperationLedger(queue)
