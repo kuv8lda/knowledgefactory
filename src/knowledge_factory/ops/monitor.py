@@ -14,7 +14,6 @@ from pathlib import Path
 
 from ..core.sqlite_store import SQLiteStore
 
-
 _EVENT = re.compile(r"(worker_oom|worker_failed):[0-9a-f]{64}")
 _HEALTH = frozenset(
     {
@@ -128,7 +127,9 @@ def collect_alerts(
             ).fetchone()
             if beat is None or now - beat[0] > max_idle or now - beat[1] > max_idle:
                 alerts.add("worker_progress_stalled")
-            if conn.execute("SELECT 1 FROM queue WHERE last_error='child_killed' LIMIT 1").fetchone():
+            if conn.execute(
+                "SELECT 1 FROM queue WHERE last_error='child_killed' LIMIT 1"
+            ).fetchone():
                 alerts.add("worker_child_killed")
             if conn.execute("SELECT 1 FROM queue WHERE retries>=3 LIMIT 1").fetchone():
                 alerts.add("queue_retry_limit")

@@ -350,7 +350,8 @@ class DeliveryWorker:
     ) -> None:
         """Record an independently verified outgoing Telegram Audio receipt."""
         row = self.connection.execute(
-            "SELECT target_hash,page_url,message_id FROM delivery_jobs WHERE issue_id=?", (issue_id,)
+            "SELECT target_hash,page_url,message_id FROM delivery_jobs WHERE issue_id=?",
+            (issue_id,),
         ).fetchone()
         if (
             row is None

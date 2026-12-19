@@ -418,4 +418,6 @@ def test_reconciled_delivery_is_not_sent_again_on_the_next_run(tmp_path, encoded
             "delivered",
             "delivered",
         ]
-    assert wire.synthesize.call_count == wire.create_page.call_count == wire.send_audio.call_count == 2
+    assert (
+        wire.synthesize.call_count == wire.create_page.call_count == wire.send_audio.call_count == 2
+    )
