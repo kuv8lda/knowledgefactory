@@ -63,7 +63,7 @@
 
 ## Подготовка локальной VM · диагностика владельца
 
-У владельца присутствует /dev/kvm, QEMU и virt-install; 261 ГиБ свободного места, Delegate=yes у Docker, ПК может работать 24 часа. Создана [инструкция отдельной VM](LOCAL-VM.md). Владелец подтвердил загрузку Ubuntu 26.04.1 и cloud-init done, 5,8 ГиБ RAM, 36 ГиБ диска, Docker 29.1.3, CgroupDriver=systemd, CgroupVersion=2, Delegate=yes. Swap гостя пока 0. Перенос образа, безопасная делегация systemd внутри Docker и суточный интервал ещё не испытаны. Никаких изменений VPS или реальных данных.
+У владельца присутствует /dev/kvm, QEMU и virt-install; 261 ГиБ свободного места, Delegate=yes у Docker, ПК может работать 24 часа. Создана [инструкция отдельной VM](LOCAL-VM.md). Владелец подтвердил загрузку Ubuntu 26.04.1 и cloud-init done, 5,8 ГиБ RAM, 36 ГиБ диска, Docker 29.1.3, CgroupDriver=systemd, CgroupVersion=2, Delegate=yes. Владелец затем подтвердил IMAGE_ID_MATCH, лимиты CPU 100000/100000, RAM 2147483648, swap 4294967296, активный swap 4194300 КиБ, только lo. Private cgroup 0::/, mount ro,nosuid,nodev,noexec,relatime: конкретный блокер systemd A16 и двух unit A17. Подготовлено независимое 24-часовое повторение синтетических A–G (§4 LOCAL-VM.md), пока не запущено; не заменяет эксплуатацию пары и полный A18. Никаких изменений VPS или реальных данных.
 
 ## Первоначальная проверка в среде разработки
 
