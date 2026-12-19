@@ -427,5 +427,79 @@
     "if_high_unavailable": "A",
     "if_astra_unavailable": "S",
     "guide": "08-MODELS.md"
+  },
+  "corrections": {
+    "tracker": "https://github.com/kuv8lda/knowledgefactory/issues/22",
+    "guide": "09-AUDIO-PILOT.md",
+    "hosting": "10-VPS-CHOICE.md",
+    "tasks": [
+      {
+        "id": "R01",
+        "issue": 23,
+        "url": "https://github.com/kuv8lda/knowledgefactory/issues/23",
+        "title": "[R01 · выпуск] Заменить повторяющийся английский шаблон содержательным рассказом и сохранить расшифровку",
+        "needs": [],
+        "stage": "pilot"
+      },
+      {
+        "id": "R02",
+        "issue": 24,
+        "url": "https://github.com/kuv8lda/knowledgefactory/issues/24",
+        "title": "[R02 · аудио] Ограничить стоимость облачной озвучки и исключить повторные списания при сбоях",
+        "needs": [
+          "R01"
+        ],
+        "stage": "pilot"
+      },
+      {
+        "id": "R03",
+        "issue": 25,
+        "url": "https://github.com/kuv8lda/knowledgefactory/issues/25",
+        "title": "[R03 · восстановление] Сверить потерянный интервал и MP3 до возобновления доставки",
+        "needs": [],
+        "stage": "pilot"
+      },
+      {
+        "id": "R04",
+        "issue": 26,
+        "url": "https://github.com/kuv8lda/knowledgefactory/issues/26",
+        "title": "[R04 · мониторинг] Не терять аварию worker между опросами и доказать изоляцию служб",
+        "needs": [],
+        "stage": "pilot"
+      },
+      {
+        "id": "R05",
+        "issue": 27,
+        "url": "https://github.com/kuv8lda/knowledgefactory/issues/27",
+        "title": "[R05 · приёмка] Подготовить воспроизводимый пилот на малом VPS и измерить пользу выпуска",
+        "needs": [
+          "R01",
+          "R02",
+          "R03",
+          "R04"
+        ],
+        "stage": "pilot"
+      },
+      {
+        "id": "R06",
+        "issue": 28,
+        "url": "https://github.com/kuv8lda/knowledgefactory/issues/28",
+        "title": "[R06 · отложено] Добровольный текстовый ответ на один вопрос к выпуску",
+        "needs": [
+          "R05"
+        ],
+        "stage": "deferred"
+      },
+      {
+        "id": "R07",
+        "issue": 29,
+        "url": "https://github.com/kuv8lda/knowledgefactory/issues/29",
+        "title": "[R07 · отложено] Голосовой ответ из Telegram через удалённое распознавание с текстовым резервом",
+        "needs": [
+          "R06"
+        ],
+        "stage": "deferred"
+      }
+    ]
   }
 }

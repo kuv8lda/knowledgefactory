@@ -1,5 +1,7 @@
 # Knowledge Factory — Навигатор по знаниям
 
+**Следующий шаг · [задача агенту #22](https://github.com/kuv8lda/knowledgefactory/issues/22).** [Исправить английский выпуск](docs/handoff/09-AUDIO-PILOT.md) · [Сравнить VPS и проверить бюджет](docs/handoff/10-VPS-CHOICE.md). Сохраняется режим закрытого стенда.
+
 Пайплайн для сбора, аннотации и публикации знаний из YouTube и RSS.
 
 **Personal 1.0 на VPS** — начните с [инструкции для закрытого стенда](docs/handoff/VPS-STAGING.md)

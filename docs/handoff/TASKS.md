@@ -1,5 +1,9 @@
 # Рабочая очередь · [трекер #2](https://github.com/kuv8lda/knowledgefactory/issues/2)
 
+**После аудита.** [Задание агенту #22](https://github.com/kuv8lda/knowledgefactory/issues/22) уточняет существующие K03 и K09–K13. [Критерии и порядок](09-AUDIO-PILOT.md) действуют и без GitHub. Индекс — `corrections` в [tasks.json](tasks.json).
+
+Начать с [R01](https://github.com/kuv8lda/knowledgefactory/issues/23) и [R02](https://github.com/kuv8lda/knowledgefactory/issues/24). [Восстановление](https://github.com/kuv8lda/knowledgefactory/issues/25) и [монитор](https://github.com/kuv8lda/knowledgefactory/issues/26) не зависят от голоса. [Приёмка](https://github.com/kuv8lda/knowledgefactory/issues/27) собирает доказательства этих четырёх задач. [Текст](https://github.com/kuv8lda/knowledgefactory/issues/28) и [голосовой ввод](https://github.com/kuv8lda/knowledgefactory/issues/29) отложены до оценки пользы предыдущей версии.
+
 День означает ориентир получения результата, не обязательное ожидание и не обещание длительности. Схемы тестов, аварийный запуск и эталоны качества подготовить заранее. Открытый блокер среды в K01 блокирует приёмку, но не написание независимого кода. Порядок вычислений продукта см. [03](03-PIPELINE.md).
 
 **Sol** — GPT-6.2 Sol. **Astra** — GPT-6.3 Astra. В таблице указан effort для одного запуска задачи. Для раздельных проходов см. [рекомендации по этапам](08-MODELS.md) и каждую карточку ниже. Эти поля не меняют настройки исполнителя.
