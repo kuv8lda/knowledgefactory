@@ -255,3 +255,46 @@ sudo docker logs --tail 8 kf-a18-repeat
 ```
 
 Ожидается active, true false 0, sample и cycle_pass, без interrupted. Если наблюдатель завершился, не перезапускать вслепую: сохранить вывод и выяснить причину. При успехе можно закрыть SSH, но не выключать или усыплять ПК и VM.
+
+### Возобновление после выключения ПК · 20.12.2026
+
+Не создавать VM, диск, swap или образ повторно. Запустить существующие lab.qcow2 и seed.img той же командой QEMU из §1 (по желанию новые имена файлов serial log и pidfile, не повторять запуск одновременно). После SSH выполнить внутри гостя:
+
+```bash
+(
+  set -euo pipefail
+  test "$(hostname)" = kf-systemd-lab
+  LAB="$HOME/kf-a18-6b00962"
+  NAME=kf-a18-repeat
+  cd "$LAB"
+  sudo test -f /swap-kf-lab
+  if ! swapon --show=NAME --noheadings | grep -Fxq /swap-kf-lab; then
+    sudo swapon /swap-kf-lab
+  fi
+  swapon --show
+  sudo systemctl is-active --quiet docker.service
+  if sudo systemctl is-active --quiet kf-a18-observer.service; then
+    echo 'Observer already active; do not restart'
+    exit 1
+  fi
+  test "$(cat acceptance)" = "$(cat image.id)"
+  test "$(sudo docker inspect --format '{{.Image}}' "$NAME")" = "$(cat image.id)"
+  if test "$(sudo docker inspect --format '{{.State.Running}}' "$NAME")" != true; then
+    sudo docker start "$NAME"
+  fi
+  START=$(sudo docker inspect --format '{{.State.StartedAt}}' "$NAME")
+  printf '%s
+' "$START" > resumed-container-start
+  for attempt in {1..60}; do
+    test "$(sudo docker inspect --format '{{.State.Running}}' "$NAME")" = true
+    if sudo docker logs --since "$START" "$NAME" 2>&1 | grep -q '^cycle_pass='; then break; fi
+    sleep 2
+  done
+  sudo docker logs --since "$START" --tail 8 "$NAME"
+  sudo docker logs --since "$START" "$NAME" 2>&1 | grep '^cycle_pass=' >/dev/null
+  sudo systemd-run --unit=kf-a18-observer --property=Type=exec     --setenv=LAB="$LAB" --setenv=NAME="$NAME" /bin/bash "$LAB/src/scripts/observe_pilot.sh"
+  echo NEW_OBSERVATION_STARTED
+)
+```
+
+Старые каталоги observation.* и логи не удалять. Новый отсчёт начинается с первого sample в новом каталоге. При завершении проверять только этот каталог; для циклов использовать docker logs --since "$(cat resumed-container-start)" kf-a18-repeat. Не складывать интервалы и не засчитывать старые циклы в новый интервал. Если команда завершилась ошибкой, сохранить вывод, не пересоздавать контейнер вслепую. Документ и STATE фиксируют перерыв, не сбрасывая T0 или срок проекта.
