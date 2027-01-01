@@ -260,3 +260,49 @@ def verify_fragment_quote(
     ):
         return None
     return proof
+
+
+@dataclass(frozen=True)
+class VerifiedTextQuote:
+    """Exact code-point offsets in one original text, with no video-time semantics."""
+
+    start_char: int
+    end_char: int
+    text: str
+    status: str = "verified_exact"
+
+
+def verify_text_quote(
+    quote: str, start_char: int, end_char: int, source: str
+) -> VerifiedTextQuote | None:
+    """Require exact text at the explicit offsets and preserve surrounding negation.
+
+    Unlike a video quote, a repeated passage is disambiguated by its exact
+    character span. Do not invent a timestamp or allow fuzzy reconstruction.
+    """
+    if (
+        type(start_char) is not int
+        or type(end_char) is not int
+        or not 0 <= start_char < end_char <= len(source)
+        or source[start_char:end_char] != quote
+    ):
+        return None
+    tokens = _tokens(source)
+    selected = [
+        index
+        for index, token in enumerate(tokens)
+        if token.start >= start_char and token.end <= end_char
+    ]
+    if not selected or any(
+        token.start < start_char < token.end or token.start < end_char < token.end
+        for token in tokens
+    ):
+        return None
+    first, last = selected[0], selected[-1]
+    if not any(_negative(token) for token in tokens[first : last + 1]):
+        for previous in tokens[max(0, first - 3) : first]:
+            if _negative(previous) and not re.search(
+                r"[.!?;]", source[previous.end : tokens[first].start]
+            ):
+                return None
+    return VerifiedTextQuote(start_char, end_char, quote)
