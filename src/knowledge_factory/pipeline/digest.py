@@ -14,6 +14,7 @@ from zoneinfo import ZoneInfo
 from pydantic import Field, model_validator
 
 from ..core.operations import canonical_json, request_fingerprint
+from ..core.source_identity import youtube_source
 from .evidence import PROOF_VERSION, supports_numeric_details
 from .extract import Statement, StrictModel
 from .quick import Domain, Tag
@@ -62,7 +63,7 @@ class Source:
 
     @property
     def url(self) -> str:
-        return f"https://www.youtube.com/watch?v={self.video_id}&t={int(self.start)}s"
+        return youtube_source(self.video_id, start_sec=self.start).citation_url
 
 
 @dataclass(frozen=True)
