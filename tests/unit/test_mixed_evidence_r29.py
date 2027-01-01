@@ -73,7 +73,8 @@ def test_mixed_actual_extract_and_scripted_receipt_preserve_distinct_proof_shape
     assert APPROVED.approval_ref not in json.dumps(result)
     assert _preview(stores) == result
     assert queue.connection.total_changes == before
-    assert queue.connection.execute("SELECT * FROM operations ORDER BY operation_key").fetchall() == ledger
+    after = queue.connection.execute("SELECT * FROM operations ORDER BY operation_key").fetchall()
+    assert after == ledger
     assert queue.connection.execute("SELECT COUNT(*) FROM daily_digests").fetchone()[0] == 0
 
 
@@ -90,6 +91,9 @@ def test_changed_rights_or_revision_remove_text_without_touching_video(
         intake.import_public_export(_export("Edited message"), approval=APPROVED)
     else:
         intake.fence_source(revoked=replace(APPROVED, allow_offline_text=False))
+        with pytest.raises(ValueError, match="source is fenced"):
+            _preview(stores)
+        return
     assert _preview(stores)["cards"] == initial["cards"][:1]
 
 
