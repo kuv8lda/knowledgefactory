@@ -1,7 +1,7 @@
 """Parse a bounded single-channel Telegram Desktop JSON export without external access.
 
-The caller supplies a separately verified public username for the numeric channel
-ID. A local export alone cannot prove publicity or alias ownership. This
+The caller supplies the numeric channel ID and public username from one
+independently verified source record. A local export cannot prove publicity or alias ownership. This
 normalizer deliberately does not enqueue records, fetch media, open links,
 read other chats, send messages or call any provider.
 """
@@ -99,15 +99,17 @@ def _published_at(value: object) -> datetime:
 
 
 def parse_public_channel_export(
-    raw: bytes, *, verified_public_username: str
+    raw: bytes, *, verified_channel_id: int, verified_public_username: str
 ) -> tuple[ImportedTelegramMessage, ...]:
     """Normalize one public-channel export or reject it without a partial result.
 
     Accepted envelope: type=public_channel, positive numeric id, messages[]
-    and optional matching username. The separately verified username is required
-    because many Desktop exports omit it. No arbitrary whole-account export
-    (including chats.list), private channel, group or direct chat is accepted.
+    and optional matching username. Both independently verified channel ID and
+    username are required because Desktop exports can omit the username. Arbitrary
+    whole-account exports (including chats.list), private channels, groups and direct
+    chats are not accepted.
     """
+    expected_channel_id = positive_provider_id(verified_channel_id)
     username = public_username(verified_public_username)
     if not isinstance(raw, bytes) or not 0 < len(raw) <= MAX_EXPORT_BYTES:
         raise ValueError("Telegram export size is invalid")
@@ -122,6 +124,8 @@ def parse_public_channel_export(
     if not isinstance(root, dict) or root.get("type") != "public_channel":
         raise ValueError("expected one explicitly public Telegram channel export")
     channel_id = positive_provider_id(root.get("id"))
+    if channel_id != expected_channel_id:
+        raise ValueError("Telegram export ID differs from the verified channel ID")
     if "username" in root and public_username(root["username"]) != username:
         raise ValueError("Telegram export username differs from the verified alias")
     messages = root.get("messages")
