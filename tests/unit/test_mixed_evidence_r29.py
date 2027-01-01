@@ -79,9 +79,7 @@ def test_mixed_actual_extract_and_scripted_receipt_preserve_distinct_proof_shape
 
 
 @pytest.mark.parametrize("change", ["edit", "revoke"])
-def test_changed_rights_or_revision_remove_text_without_touching_video(
-    stores, monkeypatch, change
-):
+def test_changed_rights_or_revision_remove_text_without_touching_video(stores, monkeypatch, change):
     queue, intake, processor = stores
     _facts(queue, monkeypatch, ("finance",))
     _settle(intake, processor)
