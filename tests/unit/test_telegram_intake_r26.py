@@ -187,14 +187,15 @@ def test_legacy_database_and_symlink_are_rejected_without_writes(tmp_path, sidec
         queue.enqueue("abcdefghijk")
     queue_path.chmod(0o600)
     before = hashlib.sha256(queue_path.read_bytes()).hexdigest()
-    with pytest.raises(ValueError, match="unsupported Telegram intake"):
-        with TelegramIntakeStore(queue_path):
-            pytest.fail("legacy queue must not be opened by Telegram intake")
+    with (
+        pytest.raises(ValueError, match="unsupported Telegram intake"),
+        TelegramIntakeStore(queue_path),
+    ):
+        pytest.fail("legacy queue must not be opened by Telegram intake")
     alias = sidecar.parent / "symlink.sqlite3"
     alias.symlink_to(queue_path)
-    with pytest.raises(ValueError, match="private regular file"):
-        with TelegramIntakeStore(alias):
-            pytest.fail("symlink must not be opened")
+    with pytest.raises(ValueError, match="private regular file"), TelegramIntakeStore(alias):
+        pytest.fail("symlink must not be opened")
     assert hashlib.sha256(queue_path.read_bytes()).hexdigest() == before
 
 
@@ -202,9 +203,11 @@ def test_nonprivate_directory_and_invalid_read_limits_fail_closed(tmp_path, side
     public_dir = tmp_path / "unsafe"
     public_dir.mkdir(mode=0o755)
     public_dir.chmod(0o755)
-    with pytest.raises(ValueError, match="private intake directory"):
-        with TelegramIntakeStore(public_dir / "intake.sqlite3"):
-            pytest.fail("uncontrolled directory must not be used")
+    with (
+        pytest.raises(ValueError, match="private intake directory"),
+        TelegramIntakeStore(public_dir / "intake.sqlite3"),
+    ):
+        pytest.fail("uncontrolled directory must not be used")
     assert not (public_dir / "intake.sqlite3").exists()
     with TelegramIntakeStore(sidecar) as intake:
         for limit in (0, True, 1001):
@@ -218,9 +221,11 @@ def test_stored_text_hash_mismatch_cannot_be_exposed_and_schema_remains_intact(s
         intake.import_public_export(_export(_message(1, "Original")), approval=approved)
     with closing(sqlite3.connect(sidecar)) as conn, conn:
         conn.execute("UPDATE telegram_revisions SET text='corrupted'")
-    with TelegramIntakeStore(sidecar) as intake:
-        with pytest.raises(ValueError, match="stored text revision"):
-            intake.ready_sources(approval=approved)
+    with (
+        TelegramIntakeStore(sidecar) as intake,
+        pytest.raises(ValueError, match="stored text revision"),
+    ):
+        intake.ready_sources(approval=approved)
     with closing(sqlite3.connect(sidecar)) as conn:
         assert conn.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
         assert conn.execute("PRAGMA foreign_key_check").fetchall() == []
