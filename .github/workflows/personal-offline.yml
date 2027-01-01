@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
   push:
     branches:
-      - review/kf-r25-telegram-normalization-20270101
+      - review/kf-r26-telegram-intake-20270101
 
 permissions:
   contents: read
@@ -34,7 +34,7 @@ jobs:
             workflow_dispatch|push) ;;
             *) exit 1 ;;
           esac
-          test "${GITHUB_REF:-}" = refs/heads/review/kf-r25-telegram-normalization-20270101
+          test "${GITHUB_REF:-}" = refs/heads/review/kf-r26-telegram-intake-20270101
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
 
           swap_dir=
