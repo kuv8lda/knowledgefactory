@@ -192,9 +192,12 @@ def test_settled_old_revision_is_not_exposed_after_edit(sidecar):
         assert not processor.receipts(approval=APPROVED)
         with pytest.raises(ValueError, match="lost or expired"):
             processor.process(approval=APPROVED, claim=claim, reply=_reply(claim), now=102)
-        assert intake._db.execute(
-            "SELECT COUNT(*) FROM telegram_processing WHERE state='settled'"
-        ).fetchone()[0] == 1
+        assert (
+            intake._db.execute(
+                "SELECT COUNT(*) FROM telegram_processing WHERE state='settled'"
+            ).fetchone()[0]
+            == 1
+        )
 
 
 def test_persistent_revocation_blocks_active_and_settled_results(sidecar):
@@ -221,9 +224,10 @@ def test_persistent_revocation_blocks_active_and_settled_results(sidecar):
             intake.ready_sources(approval=APPROVED)
         with pytest.raises(ValueError, match="source is fenced"):
             intake.import_public_export(_export(QUOTE), approval=APPROVED)
-        assert {
-            row[0] for row in intake._db.execute("SELECT state FROM telegram_processing")
-        } == {"settled", "blocked"}
+        assert {row[0] for row in intake._db.execute("SELECT state FROM telegram_processing")} == {
+            "settled",
+            "blocked",
+        }
 
 
 def test_additive_migration_from_v1_sidecar_preserves_records(sidecar):
@@ -238,9 +242,7 @@ def test_additive_migration_from_v1_sidecar_preserves_records(sidecar):
             "INSERT INTO telegram_sources VALUES (?,?,?)",
             (CHANNEL, "demonews", APPROVED.approval_ref),
         )
-        db.execute(
-            "INSERT INTO telegram_messages VALUES (?,?,?,'ready')", (CHANNEL, 7, 1798761600)
-        )
+        db.execute("INSERT INTO telegram_messages VALUES (?,?,?,'ready')", (CHANNEL, 7, 1798761600))
         db.execute("INSERT INTO telegram_revisions VALUES (?,?,?,?)", (CHANNEL, 7, digest, QUOTE))
     sidecar.chmod(0o600)
     with TelegramIntakeStore(sidecar) as intake:
