@@ -18,9 +18,13 @@ from ..core.source_identity import youtube_source
 from .evidence import PROOF_VERSION, supports_numeric_details
 from .extract import Statement, StrictModel
 from .quick import Domain, Tag
+from .telegram_text_preview import _validated_card
 
 if TYPE_CHECKING:
     from ..core.sqlite_store import SQLiteStore
+    from ..ingest.telegram_export import ImportedTelegramMessage
+    from ..ingest.telegram_intake import ApprovedTelegramSource
+    from .telegram_processing import TelegramTextProcessor
 
 _VIDEO_ID = re.compile(r"[A-Za-z0-9_-]{11}\Z")
 
@@ -434,3 +438,128 @@ def assess_card(
             "judgement=excluded.judgement,read=excluded.read",
             (mechanism_id, judgement, int(read)),
         )
+
+
+def _display_text_card(source: ImportedTelegramMessage, raw: dict[str, Any]) -> dict[str, Any]:
+    """Revalidate a receipt card against the current original source before display."""
+    citations = raw["citations"]
+    if not isinstance(citations, list) or not 1 <= len(citations) <= 5:
+        raise ValueError("stored text citation binding mismatch")
+    expected = {
+        "source_key": source.identity.stable_key,
+        "source_url": source.identity.citation_url,
+        "published_at": source.published_at.isoformat(),
+        "revision_sha256": source.revision_sha256,
+    }
+    quotations = []
+    for citation in citations:
+        if (
+            not isinstance(citation, dict)
+            or set(citation) != {*expected, "quote"}
+            or any(citation[key] != value for key, value in expected.items())
+            or not isinstance(citation["quote"], dict)
+            or set(citation["quote"]) != {"text", "start_char", "end_char", "status"}
+            or citation["quote"]["status"] != "verified_exact"
+        ):
+            raise ValueError("stored text citation binding mismatch")
+        quotations.append({k: v for k, v in citation["quote"].items() if k != "status"})
+
+    payload = raw["payload"]
+    card = _validated_card(source, {**payload, "quotes": quotations})
+    if (
+        card is None
+        or card.mechanism_id != raw["mechanism_id"]
+        or canonical_json(payload) != card.payload_json
+    ):
+        raise ValueError("stored text evidence validation failed")
+
+    evidence = [
+        {
+            "source_type": citation.source.source_type.value,
+            "source_key": citation.source.stable_key,
+            "url": citation.source.citation_url,
+            "published_at": citation.published_at.isoformat(),
+            "revision": citation.revision_sha256,
+            "text": citation.quote.text,
+            "start_char": citation.quote.start_char,
+            "end_char": citation.quote.end_char,
+            "verified": citation.quote.status,
+        }
+        for citation in card.citations
+    ]
+    return {
+        "id": card.mechanism_id,
+        "name": payload["mechanism"],
+        "structure": payload["structure"],
+        "domain": payload["domain"],
+        "condition": " ".join(payload["preconditions"] + payload["scope_conditions"]),
+        "scope": payload["scope_conditions"],
+        "limit": " ".join(payload["failure_modes"]),
+        "causal_status": payload["causal_status"],
+        "evidence": evidence[0],
+        "additional_evidence": evidence[1:],
+        "mode": "scripted_offline",
+    }
+
+
+def preview_source_evidence(
+    queue: SQLiteStore,
+    processor: TelegramTextProcessor,
+    *,
+    approval: ApprovedTelegramSource,
+    limit: int = 20,
+) -> dict[str, Any]:
+    """Read-only mixed-source evidence page, never a frozen or deliverable issue.
+
+    The page takes at most limit video cards and limit Telegram cards from a
+    bounded authorized receipt snapshot. It uses no profile, queue claim,
+    operation ledger, audio script, delivery transport or external provider.
+    Telegram records remain explicitly scripted; no production caller is wired.
+    """
+    if type(limit) is not int or not 1 <= limit <= 100:
+        raise ValueError("mixed evidence preview limit exceeded")
+    with queue.connection:
+        queue.connection.execute("BEGIN")
+        rejected = {
+            row[0]
+            for row in queue.connection.execute(
+                "SELECT mechanism_id FROM owner_assessments WHERE judgement='rejected'"
+            )
+        }
+        video_cards = []
+        for card in _cards(queue):
+            if card.id in rejected or not _eligible(card):
+                continue
+            rendered = _public_card(card)
+            proofs = [
+                {
+                    **_proof(source),
+                    "source_type": "youtube",
+                    "source_key": youtube_source(source.video_id).stable_key,
+                }
+                for source in _primary(card)
+            ]
+            rendered.update(
+                evidence=proofs[0],
+                additional_evidence=proofs[1:],
+                mode="verified_video_evidence",
+            )
+            video_cards.append(rendered)
+            if len(video_cards) == limit:
+                break
+
+    text_cards = []
+    for source, receipt in processor.receipt_sources(approval=approval, limit=limit):
+        outcome = json.loads(receipt.outcome_json)
+        if outcome["status"] != "ready":
+            continue
+        if outcome["rejected"] != 0 or not outcome["cards"]:
+            raise ValueError("stored text evidence is not ready")
+        for raw in outcome["cards"]:
+            text_cards.append(_display_text_card(source, raw))
+
+    return {
+        "mode": "offline_evidence_preview",
+        "deliverable": False,
+        "cards": video_cards + text_cards[:limit],
+    }
