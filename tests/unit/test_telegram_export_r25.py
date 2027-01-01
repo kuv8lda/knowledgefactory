@@ -34,6 +34,24 @@ def _channel(messages, **extra):
     ).encode()
 
 
+def _parse(raw, *, verified_public_username="DemoNews", verified_channel_id=987654321):
+    return telegram_export.parse_public_channel_export(
+        raw,
+        verified_public_username=verified_public_username,
+        verified_channel_id=verified_channel_id,
+    )
+
+
+@pytest.mark.parametrize("with_alias", [False, True])
+def test_export_numeric_id_must_match_the_verified_source_record(with_alias):
+    fields = {"username": "DemoNews"} if with_alias else {}
+    raw = _channel([_message()], **fields)
+    records = _parse(raw, verified_channel_id=987654321)
+    assert records[0].identity.stable_key == "telegram:987654321:7"
+    with pytest.raises(ValueError, match="verified channel ID"):
+        _parse(raw, verified_channel_id=987654322)
+
+
 def test_public_text_only_round_trip_and_exact_revision():
     raw = _channel(
         [
@@ -57,7 +75,7 @@ def test_public_text_only_round_trip_and_exact_revision():
             _message(9, "", photo="PRIVATE_SYNTHETIC_PHOTO"),
         ]
     )
-    records = telegram_export.parse_public_channel_export(raw, verified_public_username="@DemoNews")
+    records = _parse(raw, verified_public_username="@DemoNews")
     assert len(records) == 2
     plain, rich = records
     assert plain.identity.source_type == SourceType.TELEGRAM
@@ -84,18 +102,18 @@ def test_stable_message_key_survives_alias_change_but_not_channel_or_message_cha
 
 def test_identical_duplicate_is_collapsed_but_conflicting_revision_fails_closed():
     original = _message(13, "Exact public text.")
-    records = telegram_export.parse_public_channel_export(
+    records = _parse(
         _channel([original, original]), verified_public_username="DemoNews"
     )
     assert len(records) == 1
     edited = _message(13, "Edited public text.")
-    changed = telegram_export.parse_public_channel_export(
+    changed = _parse(
         _channel([edited]), verified_public_username="DemoNews"
     )[0]
     assert records[0].identity.stable_key == changed.identity.stable_key
     assert records[0].revision_sha256 != changed.revision_sha256
     with pytest.raises(ValueError, match="conflicting duplicate"):
-        telegram_export.parse_public_channel_export(
+        _parse(
             _channel([original, edited]), verified_public_username="DemoNews"
         )
 
@@ -117,7 +135,7 @@ def test_identical_duplicate_is_collapsed_but_conflicting_revision_fails_closed(
 )
 def test_wrong_scope_and_malformed_roots_fail_closed(root):
     with pytest.raises(ValueError):
-        telegram_export.parse_public_channel_export(root, verified_public_username="DemoNews")
+        _parse(root, verified_public_username="DemoNews")
 
 
 @pytest.mark.parametrize(
@@ -136,7 +154,7 @@ def test_wrong_scope_and_malformed_roots_fail_closed(root):
 )
 def test_malformed_public_message_fails_without_exposing_raw_record(message):
     with pytest.raises(ValueError) as found:
-        telegram_export.parse_public_channel_export(
+        _parse(
             _channel([_message(), message]), verified_public_username="DemoNews"
         )
     assert "PRIVATE_SYNTHETIC" not in str(found.value)
@@ -147,23 +165,23 @@ def test_malformed_public_message_fails_without_exposing_raw_record(message):
 )
 def test_username_validation(username):
     with pytest.raises(ValueError):
-        telegram_export.parse_public_channel_export(_channel([]), verified_public_username=username)
+        _parse(_channel([]), verified_public_username=username)
 
 
 def test_input_limits_reject_instead_of_truncating(monkeypatch):
     raw = _channel([_message()])
     monkeypatch.setattr(telegram_export, "MAX_EXPORT_BYTES", len(raw) - 1)
     with pytest.raises(ValueError, match="export size"):
-        telegram_export.parse_public_channel_export(raw, verified_public_username="DemoNews")
+        _parse(raw, verified_public_username="DemoNews")
     monkeypatch.setattr(telegram_export, "MAX_EXPORT_BYTES", len(raw) * 5)
     monkeypatch.setattr(telegram_export, "MAX_MESSAGES", 1)
     with pytest.raises(ValueError, match="message limit"):
-        telegram_export.parse_public_channel_export(
+        _parse(
             _channel([_message(1), _message(2)]), verified_public_username="DemoNews"
         )
     monkeypatch.setattr(telegram_export, "MAX_TEXT_BYTES", 3)
     with pytest.raises(ValueError, match="text limit"):
-        telegram_export.parse_public_channel_export(
+        _parse(
             _channel([_message(1, "long")]), verified_public_username="DemoNews"
         )
 
