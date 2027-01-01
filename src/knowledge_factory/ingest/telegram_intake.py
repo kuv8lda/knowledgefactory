@@ -28,9 +28,10 @@ MAX_INTAKE_REVISIONS = 100_000
 MAX_TEXT_STORAGE_BYTES = 64 * 1024 * 1024
 MAX_READY_PAGE = 1000
 _APPLICATION_ID = 0x4B465447  # KFTG: independent from the existing queue schema.
-_SCHEMA_VERSION = 1
+_SCHEMA_VERSION = 2
 _APPROVAL_REF = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:-]{0,127}\Z")
-_TABLES = frozenset({"telegram_sources", "telegram_messages", "telegram_revisions"})
+_TABLES_V1 = frozenset({"telegram_sources", "telegram_messages", "telegram_revisions"})
+_TABLES = _TABLES_V1 | {"telegram_processing"}
 _SCHEMA = (
     """
     CREATE TABLE telegram_sources (
@@ -61,6 +62,39 @@ _SCHEMA = (
     """,
 )
 
+_SCHEMA_V2 = (
+    "ALTER TABLE telegram_sources ADD COLUMN enabled INTEGER NOT NULL DEFAULT 1 "
+    "CHECK(enabled IN (0,1))",
+    """
+    CREATE TABLE telegram_processing (
+        job_id TEXT PRIMARY KEY CHECK(length(job_id)=64),
+        channel_id INTEGER NOT NULL,
+        message_id INTEGER NOT NULL,
+        revision_sha256 TEXT NOT NULL,
+        version TEXT NOT NULL,
+        approval_ref TEXT NOT NULL,
+        state TEXT NOT NULL CHECK(state IN ('leased','settled','blocked')),
+        owner TEXT NOT NULL,
+        token INTEGER NOT NULL CHECK(token >= 1),
+        lease_until REAL,
+        request_sha256 TEXT CHECK(length(request_sha256)=64),
+        receipt_sha256 TEXT UNIQUE CHECK(length(receipt_sha256)=64),
+        outcome_json TEXT,
+        UNIQUE(channel_id,message_id,revision_sha256,version),
+        FOREIGN KEY(channel_id,message_id,revision_sha256)
+            REFERENCES telegram_revisions(channel_id,message_id,sha256),
+        CHECK(
+            (state='leased' AND lease_until IS NOT NULL AND request_sha256 IS NULL
+                AND receipt_sha256 IS NULL AND outcome_json IS NULL) OR
+            (state='settled' AND lease_until IS NULL AND request_sha256 IS NOT NULL
+                AND receipt_sha256 IS NOT NULL AND outcome_json IS NOT NULL) OR
+            (state='blocked' AND lease_until IS NULL AND request_sha256 IS NULL
+                AND receipt_sha256 IS NULL AND outcome_json IS NULL)
+        )
+    )
+    """,
+)
+
 
 @dataclass(frozen=True)
 class ApprovedTelegramSource:
@@ -85,9 +119,9 @@ class IntakeStatus:
     revisions: int
 
 
-def _approved(value: ApprovedTelegramSource) -> tuple[int, str, str]:
-    if not isinstance(value, ApprovedTelegramSource) or value.allow_offline_text is not True:
-        raise ValueError("explicit offline Telegram text approval required")
+def _identity_fields(value: ApprovedTelegramSource) -> tuple[int, str, str]:
+    if not isinstance(value, ApprovedTelegramSource):
+        raise ValueError("explicit Telegram source record required")
     channel_id = positive_provider_id(value.channel_id)
     alias = public_username(value.verified_public_username)
     if (
@@ -96,6 +130,24 @@ def _approved(value: ApprovedTelegramSource) -> tuple[int, str, str]:
     ):
         raise ValueError("invalid non-secret Telegram approval reference")
     return channel_id, alias, value.approval_ref
+
+
+def _approved(value: ApprovedTelegramSource) -> tuple[int, str, str]:
+    if not isinstance(value, ApprovedTelegramSource) or value.allow_offline_text is not True:
+        raise ValueError("explicit offline Telegram text approval required")
+    return _identity_fields(value)
+
+
+def _ready_record(row: sqlite3.Row, channel: int, alias: str) -> ImportedTelegramMessage:
+    text = row["text"]
+    if hashlib.sha256(text.encode("utf-8")).hexdigest() != row["sha256"]:
+        raise ValueError("stored text revision hash mismatch")
+    return ImportedTelegramMessage(
+        identity=telegram_source(channel, row["message_id"], alias),
+        published_at=datetime.fromtimestamp(row["published_at"], tz=UTC),
+        text=text,
+        revision_sha256=row["sha256"],
+    )
 
 
 def _private_file(path: Path) -> None:
@@ -150,9 +202,13 @@ class TelegramIntakeStore:
                     )
                 }
                 if marker == version == 0 and not tables:
-                    for statement in _SCHEMA:
+                    for statement in (*_SCHEMA, *_SCHEMA_V2):
                         conn.execute(statement)
                     conn.execute(f"PRAGMA application_id={_APPLICATION_ID}")
+                    conn.execute(f"PRAGMA user_version={_SCHEMA_VERSION}")
+                elif marker == _APPLICATION_ID and version == 1 and tables == _TABLES_V1:
+                    for statement in _SCHEMA_V2:
+                        conn.execute(statement)
                     conn.execute(f"PRAGMA user_version={_SCHEMA_VERSION}")
                 elif marker != _APPLICATION_ID or version != _SCHEMA_VERSION or tables != _TABLES:
                     raise ValueError("unsupported Telegram intake database")
@@ -176,14 +232,39 @@ class TelegramIntakeStore:
     def _known_source(self, authority: tuple[int, str, str]) -> bool:
         channel, alias, ref = authority
         saved = self._db.execute(
-            "SELECT alias,approval_ref FROM telegram_sources WHERE channel_id=?", (channel,)
+            "SELECT alias,approval_ref,enabled FROM telegram_sources WHERE channel_id=?",
+            (channel,),
         ).fetchone()
         if saved is None:
             return False
-        if tuple(saved) != (alias, ref):
+        if (saved["alias"], saved["approval_ref"]) != (alias, ref):
             # Alias/approval changes need a separately reviewed remapping policy.
             raise ValueError("Telegram intake approval does not match stored source")
+        if saved["enabled"] != 1:
+            raise ValueError("Telegram intake source is fenced")
         return True
+
+    def fence_source(self, *, revoked: ApprovedTelegramSource) -> None:
+        """Persist the operator's explicit revocation; no implicit re-enable or deletion."""
+        if (
+            not isinstance(revoked, ApprovedTelegramSource)
+            or revoked.allow_offline_text is not False
+        ):
+            raise ValueError("explicit revoked Telegram approval record required")
+        channel, alias, ref = _identity_fields(revoked)
+        with self._db:
+            self._db.execute("BEGIN IMMEDIATE")
+            row = self._db.execute(
+                "SELECT alias,approval_ref FROM telegram_sources WHERE channel_id=?", (channel,)
+            ).fetchone()
+            if row is None or tuple(row) != (alias, ref):
+                raise ValueError("Telegram intake revocation does not match stored source")
+            self._db.execute("UPDATE telegram_sources SET enabled=0 WHERE channel_id=?", (channel,))
+            self._db.execute(
+                "UPDATE telegram_processing SET state='blocked',lease_until=NULL "
+                "WHERE channel_id=? AND state='leased'",
+                (channel,),
+            )
 
     def _capacity(self) -> tuple[int, int, int]:
         messages = self._db.execute("SELECT COUNT(*) FROM telegram_messages").fetchone()[0]
@@ -205,7 +286,10 @@ class TelegramIntakeStore:
             self._db.execute("BEGIN IMMEDIATE")
             known = self._known_source(authority)
             if not known and records:
-                self._db.execute("INSERT INTO telegram_sources VALUES (?,?,?)", authority)
+                self._db.execute(
+                    "INSERT INTO telegram_sources(channel_id,alias,approval_ref) VALUES (?,?,?)",
+                    authority,
+                )
             messages, revisions, text_bytes = self._capacity()
             for record in records:
                 message_id = int(record.identity.provider_id.split(":")[1])
@@ -248,6 +332,11 @@ class TelegramIntakeStore:
                         "WHERE channel_id=? AND message_id=?",
                         (channel, message_id),
                     )
+                    self._db.execute(
+                        "UPDATE telegram_processing SET state='blocked',lease_until=NULL "
+                        "WHERE channel_id=? AND message_id=? AND state='leased'",
+                        (channel, message_id),
+                    )
                     new_conflicts += 1
                 self._db.execute(
                     "INSERT INTO telegram_revisions VALUES (?,?,?,?)",
@@ -260,17 +349,19 @@ class TelegramIntakeStore:
 
     def status(self, *, approval: ApprovedTelegramSource) -> IntakeStatus:
         authority = _approved(approval)
-        if not self._known_source(authority):
-            return IntakeStatus(0, 0, 0)
-        row = self._db.execute(
-            "SELECT coalesce(sum(state='ready'),0),coalesce(sum(state='conflict'),0) "
-            "FROM telegram_messages WHERE channel_id=?",
-            (authority[0],),
-        ).fetchone()
-        revisions = self._db.execute(
-            "SELECT COUNT(*) FROM telegram_revisions WHERE channel_id=?", (authority[0],)
-        ).fetchone()[0]
-        return IntakeStatus(int(row[0]), int(row[1]), int(revisions))
+        with self._db:
+            self._db.execute("BEGIN")
+            if not self._known_source(authority):
+                return IntakeStatus(0, 0, 0)
+            row = self._db.execute(
+                "SELECT coalesce(sum(state='ready'),0),coalesce(sum(state='conflict'),0) "
+                "FROM telegram_messages WHERE channel_id=?",
+                (authority[0],),
+            ).fetchone()
+            revisions = self._db.execute(
+                "SELECT COUNT(*) FROM telegram_revisions WHERE channel_id=?", (authority[0],)
+            ).fetchone()[0]
+            return IntakeStatus(int(row[0]), int(row[1]), int(revisions))
 
     def ready_sources(
         self, *, approval: ApprovedTelegramSource, limit: int = 100
@@ -279,29 +370,20 @@ class TelegramIntakeStore:
         authority = _approved(approval)
         if type(limit) is not int or not 1 <= limit <= MAX_READY_PAGE:
             raise ValueError("Telegram intake read limit exceeded")
-        if not self._known_source(authority):
-            return ()
-        channel, alias, _ = authority
-        records = []
-        for row in self._db.execute(
-            "SELECT m.message_id,m.published_at,r.sha256,r.text FROM telegram_messages m "
-            "JOIN telegram_revisions r USING(channel_id,message_id) "
-            "WHERE m.channel_id=? AND m.state='ready' AND "
-            "(SELECT COUNT(*) FROM telegram_revisions x "
-            " WHERE x.channel_id=m.channel_id AND x.message_id=m.message_id)=1 "
-            "ORDER BY m.message_id LIMIT ?",
-            (channel, limit),
-        ):
-            text = row["text"]
-            encoded = text.encode("utf-8")
-            if hashlib.sha256(encoded).hexdigest() != row["sha256"]:
-                raise ValueError("stored text revision hash mismatch")
-            records.append(
-                ImportedTelegramMessage(
-                    identity=telegram_source(channel, row["message_id"], alias),
-                    published_at=datetime.fromtimestamp(row["published_at"], tz=UTC),
-                    text=text,
-                    revision_sha256=row["sha256"],
-                )
-            )
-        return tuple(records)
+        with self._db:
+            self._db.execute("BEGIN")
+            if not self._known_source(authority):
+                return ()
+            channel, alias, _ = authority
+            records = []
+            for row in self._db.execute(
+                "SELECT m.message_id,m.published_at,r.sha256,r.text FROM telegram_messages m "
+                "JOIN telegram_revisions r USING(channel_id,message_id) "
+                "WHERE m.channel_id=? AND m.state='ready' AND "
+                "(SELECT COUNT(*) FROM telegram_revisions x "
+                " WHERE x.channel_id=m.channel_id AND x.message_id=m.message_id)=1 "
+                "ORDER BY m.message_id LIMIT ?",
+                (channel, limit),
+            ):
+                records.append(_ready_record(row, channel, alias))
+            return tuple(records)
