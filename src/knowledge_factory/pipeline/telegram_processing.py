@@ -316,6 +316,12 @@ class TelegramTextProcessor:
         self, *, approval: ApprovedTelegramSource, limit: int = 100
     ) -> tuple[TextProcessingReceipt, ...]:
         """Only currently eligible, authorized, integrity-checked local receipts."""
+        return tuple(receipt for _, receipt in self.receipt_sources(approval=approval, limit=limit))
+
+    def receipt_sources(
+        self, *, approval: ApprovedTelegramSource, limit: int = 100
+    ) -> tuple[tuple[ImportedTelegramMessage, TextProcessingReceipt], ...]:
+        """Read current original source and receipt in one authorization snapshot."""
         authority = _approved(approval)
         channel, alias, ref = authority
         if type(limit) is not int or not 1 <= limit <= MAX_RECEIPT_PAGE:
@@ -326,7 +332,7 @@ class TelegramTextProcessor:
             if not self.intake._known_source(authority):
                 return ()
             return tuple(
-                _receipt(_ready_record(row, channel, alias), row)
+                (source, _receipt(source, row))
                 for row in db.execute(
                     "SELECT p.*,m.published_at,r.sha256,r.text FROM telegram_processing p "
                     "JOIN telegram_messages m USING(channel_id,message_id) "
@@ -339,4 +345,5 @@ class TelegramTextProcessor:
                     "ORDER BY m.message_id LIMIT ?",
                     (channel, ref, PROCESSING_VERSION, limit),
                 )
+                for source in [_ready_record(row, channel, alias)]
             )
