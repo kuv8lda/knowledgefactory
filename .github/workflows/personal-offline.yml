@@ -14,9 +14,79 @@ jobs:
       KF_TEST_IMAGE: kf-personal-1:ci
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
       - name: Check tracked snapshot
         run: python3 scripts/check_snapshot.py
       - name: Build locked test image
         run: docker build -f docker/test/Dockerfile -t "$KF_TEST_IMAGE" .
-      - name: Run offline acceptance
-        run: bash scripts/check_offline.sh
+      # Review-only: leave the production resource gate unchanged.
+      - name: Provision temporary runner swap and run offline acceptance
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "${RUNNER_ENVIRONMENT:-}" = github-hosted
+          test "${RUNNER_OS:-}" = Linux
+          test "${GITHUB_EVENT_NAME:-}" = workflow_dispatch
+          test "${GITHUB_REF:-}" = refs/heads/review/kf-r22-pilot-preflight-20270101
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+
+          swap_dir=
+          swap_file=
+          cleanup() {
+            local rc=$?
+            trap - EXIT INT TERM
+            if [[ -n "$swap_dir" ]]; then
+              # Never remove an active swap file. Only touch our new file.
+              if [[ -n "$swap_file" ]] && awk -v file="$swap_file" \
+                'NR > 1 && $1 == file { found=1 } END { exit !found }' /proc/swaps; then
+                sudo -n swapoff "$swap_file" || exit 1
+              fi
+              if [[ -n "$swap_file" ]]; then
+                sudo -n rm -f -- "$swap_file" || exit 1
+              fi
+              sudo -n rmdir -- "$swap_dir" || exit 1
+              echo "Temporary runner swap removed."
+            fi
+            exit "$rc"
+          }
+          trap cleanup EXIT
+          trap 'exit 130' INT
+          trap 'exit 143' TERM
+
+          # Match check_limits.sh's physical swap measurement (KiB + page headers).
+          swap_kib() {
+            awk 'NR > 1 { total += $3 + 4 } END { print total+0 }' /proc/swaps
+          }
+          required=4194304
+          before=$(swap_kib)
+          [[ "$before" =~ ^[0-9]+$ ]]
+          if (( before < required )); then
+            # One extra MiB covers kernel metadata; never exceed 4097 MiB.
+            size_mib=$(( (required - before + 1023) / 1024 + 1 ))
+            (( size_mib >= 1 && size_mib <= 4097 ))
+            # Reserve at least 5 GiB free disk even after the swap allocation.
+            free_kib=$(df -Pk /var/tmp | awk 'END { print $4 }')
+            [[ "$free_kib" =~ ^[0-9]+$ ]]
+            (( free_kib >= size_mib*1024 + 5*1024*1024 ))
+            swap_dir=$(sudo -n mktemp -d /var/tmp/kf-r22-swap.XXXXXXXX)
+            swap_file="$swap_dir/swapfile"
+            sudo -n install -m 0600 /dev/null "$swap_file"
+            sudo -n dd if=/dev/zero of="$swap_file" bs=1M count="$size_mib" conv=fsync status=none
+            sudo -n mkswap "$swap_file"
+            sudo -n swapon "$swap_file"
+          fi
+          after=$(swap_kib)
+          [[ "$after" =~ ^[0-9]+$ ]]
+          printf 'Actual swap before=%s KiB after=%s KiB required=%s KiB\n' "$before" "$after" "$required"
+          (( after >= required ))
+
+          # Existing gate checks actual /proc/swaps, CPU, memory, network and all tests.
+          bash scripts/check_offline.sh
+
+          # Standalone zero-budget worker smoke uses no mounts except its own tmpfs.
+          docker run --rm --pull=never --memory=2g --cpus=1 --memory-swap=6g \
+            --network=none --read-only --user 65534:65534 --cap-drop=ALL \
+            --security-opt=no-new-privileges \
+            --tmpfs /tmp:rw,nosuid,nodev,noexec,size=64m,mode=1777 \
+            -i "$KF_TEST_IMAGE" python -I - < scripts/r22-pilot-preflight.py
