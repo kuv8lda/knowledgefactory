@@ -2,6 +2,9 @@ name: Personal offline acceptance
 
 on:
   workflow_dispatch:
+  push:
+    branches:
+      - review/kf-r22-pilot-preflight-20270101
 
 permissions:
   contents: read
@@ -27,7 +30,10 @@ jobs:
           set -euo pipefail
           test "${RUNNER_ENVIRONMENT:-}" = github-hosted
           test "${RUNNER_OS:-}" = Linux
-          test "${GITHUB_EVENT_NAME:-}" = workflow_dispatch
+          case "${GITHUB_EVENT_NAME:-}" in
+            workflow_dispatch|push) ;;
+            *) exit 1 ;;
+          esac
           test "${GITHUB_REF:-}" = refs/heads/review/kf-r22-pilot-preflight-20270101
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
 
