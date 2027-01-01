@@ -33,6 +33,7 @@ Tag = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_
 QUICK_VERSION = "quick-v1"
 TEXT_VERSION = "cue-text-nfc-v1"
 MAX_OUTPUT_TOKENS = 300
+REPAIR_OUTPUT_TOKENS = 600
 SYSTEM = (
     "Return a JSON object with domain, tags (1 to 5), annotation, relevance (0 to 4), "
     "and quality (low, medium, high). Write a short English annotation about the material, "
@@ -119,11 +120,34 @@ def quick_step(
     )
     try:
         receipt = client.managed_chat(ledger, request, params)
+        choices = receipt.result.get("choices")
+        if (
+            isinstance(choices, list)
+            and choices
+            and isinstance(choices[0], dict)
+            and choices[0].get("finish_reason") == "length"
+        ):
+            # Reserve the repair independently in the existing ledger; no provider switch.
+            params = {**params, "max_tokens": REPAIR_OUTPUT_TOKENS}
+            fingerprint = request_fingerprint(["chat", params])
+            request = OperationRequest(
+                f"{QUICK_VERSION}:{sha}:{fingerprint}",
+                "quick",
+                fingerprint,
+                tariff,
+                len(canonical_json(params).encode("utf-8")) + 128,
+                REPAIR_OUTPUT_TOKENS,
+                archive=archive,
+            )
+            receipt = client.managed_chat(ledger, request, params)
     except (BudgetBlockedError, OperationBlockedError, ProviderRejectionError):
         queue.release(claim, delay_seconds=60)
         return
     try:
-        content = receipt.result["choices"][0]["message"]["content"]
+        choice = receipt.result["choices"][0]
+        if not isinstance(choice, dict) or choice.get("finish_reason") == "length":
+            raise ValueError("truncated quick response")
+        content = choice["message"]["content"]
         if not isinstance(content, str) or len(content) > 4096:
             raise ValueError("invalid quick response size")
         annotation = QuickAnnotation.model_validate_json(content)

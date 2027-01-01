@@ -72,3 +72,30 @@ def test_downloader_is_installed_and_does_not_inherit_provider_credentials(monke
         [*args, "--version"], env=env, capture_output=True, timeout=15, check=True
     )
     assert result.stdout.strip()
+
+
+def test_downloader_uses_disposable_private_runtime_home(monkeypatch, tmp_path):
+    import os
+    from types import SimpleNamespace
+
+    from knowledge_factory.core.config import AppSettings
+    from knowledge_factory.ingest import youtube
+
+    monkeypatch.setenv("HOME", str(tmp_path / "secret-home"))
+    monkeypatch.setenv("OPENROUTER_API_KEY", "synthetic")
+    seen = []
+
+    def fixture(cmd, **kwargs):
+        env = kwargs["env"]
+        assert env["HOME"] != os.environ["HOME"]
+        assert env["DENO_DIR"].startswith(env["HOME"] + "/")
+        assert "OPENROUTER_API_KEY" not in env
+        assert os.path.isdir(env["HOME"])
+        seen.append(env["HOME"])
+        return SimpleNamespace(returncode=0, stdout="fixture", stderr="")
+
+    monkeypatch.setattr(youtube.subprocess, "run", fixture)
+    assert youtube._run_yt_dlp(["--version"], AppSettings())[0] == 0
+    assert youtube.run_yt_dlp_retries(["--version"], AppSettings())[0] == 0
+    assert len(set(seen)) == 2
+    assert not any(os.path.exists(home) for home in seen)

@@ -233,3 +233,69 @@ def test_other_fragments_cannot_supply_the_only_exact_quote():
     cues = [other, Cue(1, 2, 4, text)]
     assert verify_fragment_quote(text, "00:00:02", [other], cues) is None
     assert verify_fragment_quote(text, "00:00:02", [cues[1]], cues) is not None
+
+
+def test_v4_valid_siblings_keep_strict_quote_and_number_checks(tmp_path, monkeypatch):
+    quote = "The unchecked formula spreads the error as every following row copies it."
+    wrong = {**_card(quote), "mechanism": "This label has too many words"}
+    bad_quote = _card("A foreign source supplies a completely different quotation.")
+    bad_number = {**_card(quote), "preconditions": ["Exactly 700 rows follow"]}
+    response = json.dumps({"mechanisms": [_card(quote), wrong, bad_quote, bad_number]})
+    client, sent = _client(monkeypatch, [response, response])
+    tariff = Tariff("fixture-v1", "fixture", 1, 1, 1)
+    with SQLiteStore(tmp_path / "queue.sqlite3") as db:
+        _source_queue(db, "abcdefghijk", [Cue(0, 1, 2, quote)])
+        ledger = OperationLedger(db)
+        ledger.configure("archive", 100_000)
+        claim = db.claim("extract", status="fetched_full")
+        assert claim is not None
+        extract.extract_step(db, ledger, client, claim, tariff)
+        assert db.get("abcdefghijk")["status"] == "extracted"
+        counts = db.connection.execute(
+            "SELECT status,accepted,rejected FROM extraction_fragments"
+        ).fetchone()
+        assert tuple(counts) == ("saved", 1, 3)
+        assert ledger.totals("archive")["spent"] == 2
+    assert sent.call_count == 2
+
+
+@pytest.mark.parametrize("kind", ["truncated", "extra", "too_many", "invalid"])
+def test_salvage_does_not_accept_broken_whole_response(kind):
+    card = _card("The unchecked formula spreads the error as every following row copies it.")
+    if kind == "truncated":
+        response = json.dumps({"mechanisms": [card]})[:-1]
+    elif kind == "extra":
+        response = json.dumps({"mechanisms": [card], "unexpected": True})
+    elif kind == "too_many":
+        response = json.dumps({"mechanisms": [card] * 9})
+    else:
+        response = json.dumps({"mechanisms": [{**card, "mechanism": "one two three four"}]})
+    assert extract._salvage(response) == (None, 0)
+
+
+def test_recover_old_settled_mixed_reply_once_without_new_calls(tmp_path, monkeypatch):
+    quote = "The unchecked formula spreads the error as every following row copies it."
+    response = json.dumps(
+        {"mechanisms": [_card(quote), {**_card(quote), "mechanism": "one two three four"}]}
+    )
+    client, sent = _client(monkeypatch, [response, response])
+    tariff = Tariff("fixture-v1", "fixture", 1, 1, 1)
+    with SQLiteStore(tmp_path / "queue.sqlite3") as db:
+        ledger = OperationLedger(db)
+        ledger.configure("archive", 100_000)
+        _source_queue(db, "abcdefghijk", [Cue(0, 1, 2, quote)])
+        claim = db.claim("extract", status="fetched_full")
+        assert claim is not None
+        # Simulate old v2 all-or-nothing parser, do not fabricate receipts.
+        with monkeypatch.context() as old:
+            old.setattr(extract, "EXTRACT_VERSION", "mechanisms-v2")
+            old.setattr(extract, "_salvage", lambda content: (None, 0))
+            extract.extract_step(db, ledger, client, claim, tariff)
+        assert db.get("abcdefghijk")["status"] == "failed"
+        version = db.connection.execute("SELECT version FROM extraction_fragments").fetchone()[0]
+        assert extract.recover_settled_extract_failure(db, "abcdefghijk", version)
+        assert db.get("abcdefghijk")["status"] == "extracted"
+        assert not extract.recover_settled_extract_failure(db, "abcdefghijk", version)
+        assert ledger.totals("archive")["spent"] == 2
+        assert db.connection.execute("SELECT count(*) FROM mechanisms").fetchone()[0] == 1
+    assert sent.call_count == 2

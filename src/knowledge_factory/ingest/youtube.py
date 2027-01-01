@@ -117,7 +117,9 @@ def _run_yt_dlp(args: list[str], settings: AppSettings, timeout: int = 120) -> t
     cmd = _yt_dlp_base_args(settings) + args
     env = _proxy_env(settings)
     try:
-        p = subprocess.run(cmd, capture_output=True, text=True, env=env, timeout=timeout)
+        with tempfile.TemporaryDirectory(prefix="kf_runtime_") as runtime:
+            env.update(HOME=runtime, DENO_DIR=str(Path(runtime) / "deno"))
+            p = subprocess.run(cmd, capture_output=True, text=True, env=env, timeout=timeout)
         return p.returncode, p.stdout, p.stderr
     except subprocess.TimeoutExpired:
         logger.error("yt-dlp timed out after %ss", timeout)
@@ -164,7 +166,9 @@ def run_yt_dlp_retries(
         cmd = base + args
         env = _proxy_env(settings)
         try:
-            p = subprocess.run(cmd, capture_output=True, text=True, env=env, timeout=timeout)
+            with tempfile.TemporaryDirectory(prefix="kf_runtime_") as runtime:
+                env.update(HOME=runtime, DENO_DIR=str(Path(runtime) / "deno"))
+                p = subprocess.run(cmd, capture_output=True, text=True, env=env, timeout=timeout)
             if p.returncode in (0, -9, 137):
                 return p.returncode, p.stdout, p.stderr
             last_rc, last_out, last_err = p.returncode, p.stdout, p.stderr

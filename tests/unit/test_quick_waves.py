@@ -143,3 +143,63 @@ def test_seed_and_priorities_are_reproducible(tmp_path):
             selections.append(wave.selected)
     assert selections[0] == selections[1]
     assert selections[0] != selections[2]
+
+
+def test_quick_length_has_one_bounded_ledgered_same_model_repair(tmp_path, monkeypatch):
+    client = LlmClient(AppSettings(OPENROUTER_API_KEY="synthetic"))
+    client._throttle = lambda: None
+    content = json.dumps(
+        {
+            "annotation": "Fixture statement.",
+            "domain": "other",
+            "tags": ["fixture"],
+            "relevance": 1,
+            "quality": "low",
+        }
+    )
+    responses = [
+        {
+            "id": "length",
+            "usage": {"cost": "0.000000001", "is_byok": False},
+            "choices": [{"finish_reason": "length", "message": {"content": '{"domain":'}}],
+        },
+        {
+            "id": "repair",
+            "usage": {"cost": "0.000000001", "is_byok": False},
+            "choices": [{"finish_reason": "stop", "message": {"content": content}}],
+        },
+    ]
+    create = Mock(side_effect=[SimpleNamespace(model_dump=lambda r=r: r) for r in responses])
+    monkeypatch.setattr(
+        client.client,
+        "with_options",
+        lambda **kw: SimpleNamespace(
+            chat=SimpleNamespace(completions=SimpleNamespace(create=create))
+        ),
+    )
+    with SQLiteStore(tmp_path / "queue.sqlite3") as db:
+        db.enqueue("abcdefghijk")
+        claim = db.claim("fetch", status="pending")
+        assert claim is not None
+        db.checkpoint_fetch(
+            claim,
+            {"transcript_sha256": "fixture", "transcript_status": "ready"},
+            [{"cue_index": 0, "start_sec": 1, "end_sec": 2, "text": "Fixture text."}],
+        )
+        ledger = OperationLedger(db)
+        ledger.configure("archive", 100_000)
+        claim = db.claim("quick", status="fetched")
+        assert claim is not None
+        quick_step(
+            db,
+            ledger,
+            client,
+            claim,
+            Tariff("fixture", "fixture", 1, 1, 1),
+            AnnotationSettings(max_chars=400),
+        )
+        assert db.get("abcdefghijk")["status"] == "quick_done"
+        assert ledger.totals("archive")["spent"] == 2
+    assert create.call_count == 2
+    assert [c.kwargs["max_tokens"] for c in create.call_args_list] == [300, 600]
+    assert all(c.kwargs["model"] == "fixture" for c in create.call_args_list)
