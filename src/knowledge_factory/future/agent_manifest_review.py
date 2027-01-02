@@ -48,11 +48,7 @@ def _check_source_key(key: str, url: str) -> None:
         if url != f"https://github.com/{owner}/{repository}":
             raise ValueError("GitHub source identity mismatch")
         return
-    if (
-        not url.isascii()
-        or "\\" in url
-        or any(char.isspace() or ord(char) < 32 for char in url)
-    ):
+    if not url.isascii() or "\\" in url or any(char.isspace() or ord(char) < 32 for char in url):
         raise ValueError("use a canonical HTTPS reference")
     parsed = urlsplit(url)
     host = parsed.hostname
