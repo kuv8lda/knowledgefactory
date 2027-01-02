@@ -24,7 +24,7 @@ State = Literal["candidate", "supported", "rejected", "stale", "withdrawn"]
 _SCHEMA = """
 CREATE TABLE sources (
     source_key TEXT PRIMARY KEY, current_observation TEXT NOT NULL,
-    current_time TEXT NOT NULL, withdrawn INTEGER NOT NULL DEFAULT 0
+    current_observed_at TEXT NOT NULL, withdrawn INTEGER NOT NULL DEFAULT 0
 );
 CREATE TABLE observations (
     id TEXT PRIMARY KEY, source_key TEXT NOT NULL REFERENCES sources(source_key),
@@ -121,19 +121,19 @@ class LocalManifestStore:
                     timespec="seconds"
                 )
                 current = db.execute(
-                    "SELECT current_observation, current_time, withdrawn FROM sources WHERE source_key=?",
+                    "SELECT current_observation, current_observed_at, withdrawn FROM sources WHERE source_key=?",
                     (source.key,),
                 ).fetchone()
                 if current is None:
                     db.execute(
-                        "INSERT INTO sources(source_key,current_observation,current_time) VALUES(?,?,?)",
+                        "INSERT INTO sources(source_key,current_observation,current_observed_at) VALUES(?,?,?)",
                         (source.key, observation, time),
                     )
                 elif current[2]:
                     raise ValueError("source is withdrawn")
                 elif time > current[1]:
                     db.execute(
-                        "UPDATE sources SET current_observation=?,current_time=? WHERE source_key=?",
+                        "UPDATE sources SET current_observation=?,current_observed_at=? WHERE source_key=?",
                         (observation, time, source.key),
                     )
                 prior = db.execute(
@@ -161,9 +161,7 @@ class LocalManifestStore:
                         (manifest.run_id,),
                     )
                 )
-            header = canonical_json(
-                manifest.model_dump(mode="json", exclude={"sources", "cards"})
-            )
+            header = canonical_json(manifest.model_dump(mode="json", exclude={"sources", "cards"}))
             db.execute("INSERT INTO manifests VALUES(?,?,?)", (manifest.run_id, digest, header))
             cards: list[str] = []
             for position, card in enumerate(manifest.cards):
@@ -231,9 +229,7 @@ class LocalManifestStore:
         with self._db() as db:
             if self._state(db, card_id) in ("stale", "withdrawn"):
                 raise ValueError("card bindings are no longer current")
-            db.execute(
-                "INSERT INTO reviews(card_id,decision) VALUES(?,?)", (card_id, decision)
-            )
+            db.execute("INSERT INTO reviews(card_id,decision) VALUES(?,?)", (card_id, decision))
 
     def review_history(self, card_id: str) -> list[str]:
         with self._db() as db:
@@ -248,8 +244,6 @@ class LocalManifestStore:
     def withdraw(self, source_key: str) -> None:
         """Irreversible local tombstone, not physical deletion or a license change."""
         with self._db() as db:
-            result = db.execute(
-                "UPDATE sources SET withdrawn=1 WHERE source_key=?", (source_key,)
-            )
+            result = db.execute("UPDATE sources SET withdrawn=1 WHERE source_key=?", (source_key,))
             if result.rowcount != 1:
                 raise ValueError("unknown source")
