@@ -3,10 +3,9 @@
 import pytest
 from test_mixed_card_cursor_r33 import _page, _settle
 from test_mixed_card_cursor_r33 import stores as stores
+from test_telegram_processing_r28 import APPROVED
 
 from knowledge_factory.pipeline import telegram_processing
-from knowledge_factory.pipeline.telegram_processing import TelegramTextProcessor
-from test_telegram_processing_r28 import APPROVED
 
 
 def _meter(monkeypatch):
@@ -26,7 +25,7 @@ def _payload_bytes(receipts):
 
 
 @pytest.mark.parametrize(("cards", "expected"), [(2, 1), (1, 2)])
-def test_dense_preview_avoids_eager_validation_of_unused_receipts(stores, monkeypatch, cards, expected):
+def test_dense_preview_validates_only_used_receipts(stores, monkeypatch, cards, expected):
     _, intake, _ = stores
     receipts = _settle(stores, [cards] * 101)
     sizes = _meter(monkeypatch)
@@ -68,7 +67,6 @@ def test_future_corrupt_receipt_fails_closed_when_read_not_on_earlier_safe_page(
     with pytest.raises(ValueError, match="stored processing receipt integrity failure"):
         _page(stores, cursor=first["telegram_next_cursor"])
     assert not intake._db.in_transaction
-    assert isinstance(processor, TelegramTextProcessor)
     with pytest.raises(ValueError, match="stored processing receipt integrity failure"):
         processor.receipt_sources(approval=APPROVED)
     assert not intake._db.in_transaction
