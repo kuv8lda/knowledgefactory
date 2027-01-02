@@ -50,9 +50,7 @@ def _settle(stores, counts, *, ids=None):
                 }
             )
         reply = replace(reply, extract_json=json.dumps(payload))
-        receipt = processor.process(
-            approval=APPROVED, claim=claim, reply=reply, now=100 + index
-        )
+        receipt = processor.process(approval=APPROVED, claim=claim, reply=reply, now=100 + index)
         expected = "no_mechanism" if count == 0 else "ready"
         assert json.loads(receipt.outcome_json)["status"] == expected
         receipts.append(receipt)

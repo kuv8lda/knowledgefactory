@@ -15,9 +15,11 @@ from pydantic import Field, model_validator
 
 from ..core.operations import canonical_json, request_fingerprint
 from ..core.source_identity import youtube_source
+from ..ingest.telegram_intake import _approved
 from .evidence import PROOF_VERSION, supports_numeric_details
 from .extract import Statement, StrictModel
 from .quick import Domain, Tag
+from .telegram_processing import MAX_RECEIPT_PAGE
 from .telegram_text_preview import _validated_card
 
 if TYPE_CHECKING:
@@ -27,6 +29,7 @@ if TYPE_CHECKING:
     from .telegram_processing import TelegramTextProcessor
 
 _VIDEO_ID = re.compile(r"[A-Za-z0-9_-]{11}\Z")
+_RECEIPT_SHA = re.compile(r"[0-9a-f]{64}\Z")
 
 
 class Goal(StrictModel):
@@ -502,22 +505,7 @@ def _display_text_card(source: ImportedTelegramMessage, raw: dict[str, Any]) -> 
     }
 
 
-def preview_source_evidence(
-    queue: SQLiteStore,
-    processor: TelegramTextProcessor,
-    *,
-    approval: ApprovedTelegramSource,
-    limit: int = 20,
-) -> dict[str, Any]:
-    """Read-only mixed-source evidence page, never a frozen or deliverable issue.
-
-    The page takes at most limit video cards and limit Telegram cards from a
-    bounded authorized receipt snapshot. It uses no profile, queue claim,
-    operation ledger, audio script, delivery transport or external provider.
-    Telegram records remain explicitly scripted; no production caller is wired.
-    """
-    if type(limit) is not int or not 1 <= limit <= 100:
-        raise ValueError("mixed evidence preview limit exceeded")
+def _video_preview_cards(queue: SQLiteStore, limit: int) -> list[dict[str, Any]]:
     with queue.connection:
         queue.connection.execute("BEGIN")
         rejected = {
@@ -547,19 +535,123 @@ def preview_source_evidence(
             video_cards.append(rendered)
             if len(video_cards) == limit:
                 break
+    return video_cards
 
-    text_cards = []
-    for source, receipt in processor.receipt_sources(approval=approval, limit=limit):
+
+def _card_cursor(value: dict[str, Any] | None, channel: int) -> tuple[int, int, str | None]:
+    if value is None:
+        return 0, 0, None
+    if not isinstance(value, dict) or set(value) != {
+        "channel_id",
+        "message_id",
+        "card_offset",
+        "receipt_sha256",
+    }:
+        raise ValueError("invalid Telegram card cursor")
+    message_id, offset, receipt = value["message_id"], value["card_offset"], value["receipt_sha256"]
+    is_hash = isinstance(receipt, str) and _RECEIPT_SHA.fullmatch(receipt) is not None
+    if (
+        type(value["channel_id"]) is not int
+        or value["channel_id"] != channel
+        or type(message_id) is not int
+        or not 0 < message_id <= 2**63 - 1
+        or type(offset) is not int
+        or not 0 <= offset < 8
+        or (offset == 0 and receipt is not None)
+        or (offset > 0 and not is_hash)
+    ):
+        raise ValueError("invalid Telegram card cursor")
+    return message_id, offset, receipt
+
+
+def _next_card_cursor(
+    channel: int, message_id: int, offset: int = 0, receipt: str | None = None
+) -> dict[str, Any]:
+    return {
+        "channel_id": channel,
+        "message_id": message_id,
+        "card_offset": offset,
+        "receipt_sha256": receipt,
+    }
+
+
+def preview_source_evidence_page(
+    queue: SQLiteStore,
+    processor: TelegramTextProcessor,
+    *,
+    approval: ApprovedTelegramSource,
+    limit: int = 20,
+    telegram_cursor: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Bounded mixed preview with Telegram-only continuation, not a deliverable issue.
+
+    The first page contains the existing video preview and up to limit text
+    cards. Subsequent pages contain only the next text cards. Each call checks
+    at most MAX_RECEIPT_PAGE current authorized receipts; an empty page may
+    still have a continuation. A partial receipt cursor binds to its exact
+    receipt hash; a later-conflicted source is no longer eligible. Restart
+    without a cursor to include older IDs imported after the previous page.
+    No snapshot is retained between calls, and no application data is written.
+    """
+    if type(limit) is not int or not 1 <= limit <= 100:
+        raise ValueError("mixed evidence preview limit exceeded")
+    channel, _, _ = _approved(approval)
+    message, offset, expected_receipt = _card_cursor(telegram_cursor, channel)
+    video_cards = _video_preview_cards(queue, limit) if telegram_cursor is None else []
+    records = processor.receipt_sources(
+        approval=approval,
+        limit=MAX_RECEIPT_PAGE,
+        after_message_id=message - 1 if offset else message,
+    )
+    text_cards: list[dict[str, Any]] = []
+    continuation = None
+    for index, (source, receipt) in enumerate(records):
+        message_id = int(source.identity.provider_id.rsplit(":", 1)[1])
+        start = offset if message_id == message else 0
+        if start and receipt.receipt_sha256 != expected_receipt:
+            raise ValueError("stale Telegram card cursor")
         outcome = json.loads(receipt.outcome_json)
         if outcome["status"] != "ready":
+            if start:
+                raise ValueError("stale Telegram card cursor")
             continue
-        if outcome["rejected"] != 0 or not outcome["cards"]:
+        cards = outcome["cards"]
+        if outcome["rejected"] != 0 or not isinstance(cards, list) or not 1 <= len(cards) <= 8:
             raise ValueError("stored text evidence is not ready")
-        for raw in outcome["cards"]:
-            text_cards.append(_display_text_card(source, raw))
+        # Revalidate the whole current receipt, including previously displayed cards.
+        rendered = [_display_text_card(source, raw) for raw in cards]
+        if start >= len(rendered):
+            raise ValueError("stale Telegram card cursor")
+        end = min(len(rendered), start + limit - len(text_cards))
+        text_cards.extend(rendered[start:end])
+        if end < len(rendered):
+            continuation = _next_card_cursor(channel, message_id, end, receipt.receipt_sha256)
+            break
+        if len(text_cards) == limit:
+            if index + 1 < len(records) or len(records) == MAX_RECEIPT_PAGE:
+                continuation = _next_card_cursor(channel, message_id)
+            break
+    else:
+        if len(records) == MAX_RECEIPT_PAGE:
+            last = int(records[-1][0].identity.provider_id.rsplit(":", 1)[1])
+            continuation = _next_card_cursor(channel, last)
 
     return {
         "mode": "offline_evidence_preview",
         "deliverable": False,
-        "cards": video_cards + text_cards[:limit],
+        "cards": video_cards + text_cards,
+        "telegram_next_cursor": continuation,
     }
+
+
+def preview_source_evidence(
+    queue: SQLiteStore,
+    processor: TelegramTextProcessor,
+    *,
+    approval: ApprovedTelegramSource,
+    limit: int = 20,
+) -> dict[str, Any]:
+    """Compatibility first-page preview; use the paged API to continue Telegram cards."""
+    page = preview_source_evidence_page(queue, processor, approval=approval, limit=limit)
+    page.pop("telegram_next_cursor")
+    return page
