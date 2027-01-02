@@ -11,6 +11,8 @@ import json
 import re
 import sqlite3
 import time
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import asdict, dataclass
 
 from ..core.operations import canonical_json, request_fingerprint
@@ -332,6 +334,21 @@ class TelegramTextProcessor:
         Use the last source's message ID as the exclusive cursor for another
         page of the approved channel. Each page rechecks current eligibility.
         """
+        with self._receipt_source_page(
+            approval=approval, limit=limit, after_message_id=after_message_id
+        ) as records:
+            return tuple(records)
+
+    @contextmanager
+    def _receipt_source_page(
+        self, *, approval: ApprovedTelegramSource, limit: int, after_message_id: int
+    ) -> Iterator[Iterator[tuple[ImportedTelegramMessage, TextProcessingReceipt]]]:
+        """Yield validated receipts lazily, inside one bounded authorization snapshot.
+
+        The iterator must be consumed inside this context. Closing early avoids
+        validating unused payloads and always closes the SQL cursor and read
+        transaction. This is a read path, not a processing lease.
+        """
         authority = _approved(approval)
         channel, alias, ref = authority
         if type(limit) is not int or not 1 <= limit <= MAX_RECEIPT_PAGE:
@@ -341,20 +358,27 @@ class TelegramTextProcessor:
         with db:
             db.execute("BEGIN")
             if not self.intake._known_source(authority):
-                return ()
-            return tuple(
+                yield iter(())
+                return
+            rows = db.execute(
+                "SELECT p.*,m.published_at,r.sha256,r.text FROM telegram_processing p "
+                "JOIN telegram_messages m USING(channel_id,message_id) "
+                "JOIN telegram_revisions r ON r.channel_id=p.channel_id "
+                "AND r.message_id=p.message_id AND r.sha256=p.revision_sha256 "
+                "WHERE p.channel_id=? AND p.approval_ref=? AND p.version=? "
+                "AND m.message_id>? AND p.state='settled' AND m.state='ready' AND "
+                "(SELECT COUNT(*) FROM telegram_revisions x "
+                " WHERE x.channel_id=m.channel_id AND x.message_id=m.message_id)=1 "
+                "ORDER BY m.message_id LIMIT ?",
+                (channel, ref, PROCESSING_VERSION, cursor, limit),
+            )
+            records = (
                 (source, _receipt(source, row))
-                for row in db.execute(
-                    "SELECT p.*,m.published_at,r.sha256,r.text FROM telegram_processing p "
-                    "JOIN telegram_messages m USING(channel_id,message_id) "
-                    "JOIN telegram_revisions r ON r.channel_id=p.channel_id "
-                    "AND r.message_id=p.message_id AND r.sha256=p.revision_sha256 "
-                    "WHERE p.channel_id=? AND p.approval_ref=? AND p.version=? "
-                    "AND m.message_id>? AND p.state='settled' AND m.state='ready' AND "
-                    "(SELECT COUNT(*) FROM telegram_revisions x "
-                    " WHERE x.channel_id=m.channel_id AND x.message_id=m.message_id)=1 "
-                    "ORDER BY m.message_id LIMIT ?",
-                    (channel, ref, PROCESSING_VERSION, cursor, limit),
-                )
+                for row in rows
                 for source in [_ready_record(row, channel, alias)]
             )
+            try:
+                yield records
+            finally:
+                records.close()
+                rows.close()

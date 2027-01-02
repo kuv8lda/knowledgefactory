@@ -588,8 +588,9 @@ def preview_source_evidence_page(
     The first page contains the existing video preview and up to limit text
     cards. Subsequent pages contain only the next text cards. Each call checks
     at most MAX_RECEIPT_PAGE current authorized receipts; an empty page may
-    still have a continuation. A partial receipt cursor binds to its exact
-    receipt hash; a later-conflicted source is no longer eligible. Restart
+    still have a continuation. Unused payloads are not validated until read;
+    a full card page needs at most one lookahead receipt. A partial cursor
+    binds to its exact receipt hash; a later-conflicted source is no longer eligible. Restart
     without a cursor to include older IDs imported after the previous page.
     No snapshot is retained between calls, and no application data is written.
     """
@@ -598,43 +599,48 @@ def preview_source_evidence_page(
     channel, _, _ = _approved(approval)
     message, offset, expected_receipt = _card_cursor(telegram_cursor, channel)
     video_cards = _video_preview_cards(queue, limit) if telegram_cursor is None else []
-    records = processor.receipt_sources(
+    text_cards: list[dict[str, Any]] = []
+    continuation = None
+    scanned = 0
+    last = 0
+    with processor._receipt_source_page(
         approval=approval,
         limit=MAX_RECEIPT_PAGE,
         after_message_id=message - 1 if offset else message,
-    )
-    text_cards: list[dict[str, Any]] = []
-    continuation = None
-    for index, (source, receipt) in enumerate(records):
-        message_id = int(source.identity.provider_id.rsplit(":", 1)[1])
-        start = offset if message_id == message else 0
-        if start and receipt.receipt_sha256 != expected_receipt:
-            raise ValueError("stale Telegram card cursor")
-        outcome = json.loads(receipt.outcome_json)
-        if outcome["status"] != "ready":
-            if start:
+    ) as records:
+        for source, receipt in records:
+            scanned += 1
+            message_id = int(source.identity.provider_id.rsplit(":", 1)[1])
+            last = message_id
+            start = offset if message_id == message else 0
+            if start and receipt.receipt_sha256 != expected_receipt:
                 raise ValueError("stale Telegram card cursor")
-            continue
-        cards = outcome["cards"]
-        if outcome["rejected"] != 0 or not isinstance(cards, list) or not 1 <= len(cards) <= 8:
-            raise ValueError("stored text evidence is not ready")
-        # Revalidate the whole current receipt, including previously displayed cards.
-        rendered = [_display_text_card(source, raw) for raw in cards]
-        if start >= len(rendered):
-            raise ValueError("stale Telegram card cursor")
-        end = min(len(rendered), start + limit - len(text_cards))
-        text_cards.extend(rendered[start:end])
-        if end < len(rendered):
-            continuation = _next_card_cursor(channel, message_id, end, receipt.receipt_sha256)
-            break
-        if len(text_cards) == limit:
-            if index + 1 < len(records) or len(records) == MAX_RECEIPT_PAGE:
-                continuation = _next_card_cursor(channel, message_id)
-            break
-    else:
-        if len(records) == MAX_RECEIPT_PAGE:
-            last = int(records[-1][0].identity.provider_id.rsplit(":", 1)[1])
-            continuation = _next_card_cursor(channel, last)
+            outcome = json.loads(receipt.outcome_json)
+            if outcome["status"] != "ready":
+                if start:
+                    raise ValueError("stale Telegram card cursor")
+                continue
+            cards = outcome["cards"]
+            if outcome["rejected"] != 0 or not isinstance(cards, list) or not 1 <= len(cards) <= 8:
+                raise ValueError("stored text evidence is not ready")
+            # Revalidate the whole current receipt, including previously displayed cards.
+            rendered = [_display_text_card(source, raw) for raw in cards]
+            if start >= len(rendered):
+                raise ValueError("stale Telegram card cursor")
+            end = min(len(rendered), start + limit - len(text_cards))
+            text_cards.extend(rendered[start:end])
+            if end < len(rendered):
+                continuation = _next_card_cursor(channel, message_id, end, receipt.receipt_sha256)
+                break
+            if len(text_cards) == limit:
+                # A partial receipt already proves continuation. At an exact card
+                # boundary, check at most one more receipt in the same SQL snapshot.
+                if scanned == MAX_RECEIPT_PAGE or next(records, None) is not None:
+                    continuation = _next_card_cursor(channel, message_id)
+                break
+        else:
+            if scanned == MAX_RECEIPT_PAGE:
+                continuation = _next_card_cursor(channel, last)
 
     return {
         "mode": "offline_evidence_preview",
