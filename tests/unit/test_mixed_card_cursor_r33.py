@@ -25,9 +25,13 @@ def stores(tmp_path):
         yield queue, intake, TelegramTextProcessor(intake)
 
 
-def _settle(stores, counts):
+def _settle(stores, counts, *, ids=None):
     _, intake, processor = stores
-    intake.import_public_export(_export(*([QUOTE] * len(counts))), approval=APPROVED)
+    export = json.loads(_export(*([QUOTE] * len(counts))))
+    if ids is not None:
+        for record, message_id in zip(export["messages"], ids, strict=True):
+            record["id"] = message_id
+    intake.import_public_export(json.dumps(export).encode(), approval=APPROVED)
     receipts = []
     for index, count in enumerate(counts):
         claim = processor.claim(approval=APPROVED, owner="review", now=100 + index)
@@ -136,3 +140,15 @@ def test_cursor_is_bound_to_channel_and_receipt(stores):
         _page(stores, cursor={**cursor, "card_offset": True})
     with pytest.raises(ValueError, match="Telegram card cursor"):
         _page(stores, cursor={**cursor, "receipt_sha256": "0" * 64})
+
+
+def test_restart_includes_older_id_inserted_after_first_page(stores):
+    _settle(stores, [1, 1], ids=[5, 9])
+    first = _page(stores)
+    assert _text(first)[0]["evidence"]["source_key"] == f"telegram:{CHANNEL}:5"
+    cursor = first["telegram_next_cursor"]
+    _settle(stores, [1], ids=[3])
+    continuation = _page(stores, cursor=cursor)
+    assert _text(continuation)[0]["evidence"]["source_key"] == f"telegram:{CHANNEL}:9"
+    restarted = _page(stores)
+    assert _text(restarted)[0]["evidence"]["source_key"] == f"telegram:{CHANNEL}:3"
