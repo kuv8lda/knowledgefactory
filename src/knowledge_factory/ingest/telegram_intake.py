@@ -166,7 +166,13 @@ def _private_file(path: Path) -> None:
     else:
         os.close(fd)
     info = path.lstat()
-    if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o077:
+    # SQLite sidecar journals are named by path, so hard-link aliases are unsafe.
+    if (
+        not stat.S_ISREG(info.st_mode)
+        or info.st_uid != os.getuid()
+        or info.st_mode & 0o077
+        or info.st_nlink != 1
+    ):
         raise ValueError("expected private regular file for Telegram intake")
 
 

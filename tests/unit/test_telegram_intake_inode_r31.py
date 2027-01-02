@@ -24,9 +24,9 @@ def test_intake_refuses_hardlinked_file_without_mutating_original(tmp_path, init
     os.link(original, alias)
     assert original.stat().st_nlink == alias.stat().st_nlink == 2
 
-    with pytest.raises(ValueError, match="expected private regular file"):
-        with TelegramIntakeStore(alias):
-            pass
+    intake = TelegramIntakeStore(alias)
+    with pytest.raises(ValueError, match="expected private regular file"), intake:
+        pass
 
     assert original.read_bytes() == original_bytes
     assert alias.read_bytes() == original_bytes
