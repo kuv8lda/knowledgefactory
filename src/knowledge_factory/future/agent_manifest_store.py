@@ -3,10 +3,13 @@
 from __future__ import annotations
 
 import hashlib
+import json
 import os
+import re
 import sqlite3
 import stat
 from contextlib import closing, contextmanager
+from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Literal
@@ -20,6 +23,23 @@ if TYPE_CHECKING:
 _APP_ID = 0x4B464D31
 Decision = Literal["supported", "rejected"]
 State = Literal["candidate", "supported", "rejected", "stale", "withdrawn"]
+_SEARCH_SCAN_LIMIT = 200
+_CARD_ID = re.compile(r"[0-9a-f]{64}\Z")
+
+
+@dataclass(frozen=True)
+class SearchHit:
+    card_id: str
+    title: str
+    statement: str
+    source_keys: tuple[str, ...]
+    state: Literal["candidate", "supported"]
+
+
+@dataclass(frozen=True)
+class SearchPage:
+    hits: tuple[SearchHit, ...]
+    next_cursor: str | None
 
 _SCHEMA = """
 CREATE TABLE sources (
@@ -217,6 +237,84 @@ class LocalManifestStore:
         if latest is None:
             return "candidate"
         return "supported" if latest[0] == "supported" else "rejected"
+
+    def search(
+        self,
+        *,
+        query: str = "",
+        topic: str | None = None,
+        limit: int = 20,
+        after_card_id: str = "",
+    ) -> SearchPage:
+        """Bounded local lexical scan of current non-rejected cards.
+
+        The cursor marks the last scanned row, even when none match. It is
+        not a snapshot token; restart after imports or review changes.
+        """
+        if (
+            type(query) is not str
+            or len(query) > 300
+            or any(ord(char) < 32 for char in query)
+            or (
+                topic is not None
+                and (
+                    type(topic) is not str
+                    or not topic.strip()
+                    or len(topic) > 150
+                    or any(ord(char) < 32 for char in topic)
+                )
+            )
+            or type(limit) is not int
+            or not 1 <= limit <= 100
+            or type(after_card_id) is not str
+            or (after_card_id and _CARD_ID.fullmatch(after_card_id) is None)
+        ):
+            raise ValueError("invalid bounded reference search parameters")
+        needle = query.strip().casefold()
+        hits: list[SearchHit] = []
+        with self._db() as db:
+            db.create_function("kf_casefold", 1, str.casefold, deterministic=True)
+            rows = db.execute(
+                "SELECT id,payload FROM cards WHERE id>? ORDER BY id LIMIT ?",
+                (after_card_id, _SEARCH_SCAN_LIMIT + 1),
+            ).fetchall()
+            last = after_card_id
+            scanned = 0
+            for card_id, raw_card in rows[:_SEARCH_SCAN_LIMIT]:
+                last = str(card_id)
+                scanned += 1
+                state = self._state(db, card_id)
+                if state not in ("candidate", "supported"):
+                    continue
+                card = json.loads(raw_card)
+                references = db.execute(
+                    "SELECT o.id,o.source_key,o.payload FROM bindings b "
+                    "JOIN observations o ON o.id=b.observation_id "
+                    "WHERE b.card_id=? ORDER BY o.source_key",
+                    (card_id,),
+                ).fetchall()
+                titles = {row[0]: str(json.loads(row[2])["title"]) for row in references}
+                keys = tuple(str(row[1]) for row in references)
+                statement = str(card["statement"])
+                if needle and not any(
+                    needle in value.casefold() for value in (statement, *titles.values(), *keys)
+                ):
+                    continue
+                if (
+                    topic is not None
+                    and db.execute(
+                        "SELECT 1 FROM manifest_cards mc JOIN manifests m ON m.run_id=mc.run_id "
+                        "WHERE mc.card_id=? AND kf_casefold(json_extract(m.header,'$.topic'))=? "
+                        "LIMIT 1",
+                        (card_id, topic.strip().casefold()),
+                    ).fetchone()
+                    is None
+                ):
+                    continue
+                hits.append(SearchHit(card_id, titles[card["subject"]], statement, keys, state))
+                if len(hits) == limit:
+                    break
+            return SearchPage(tuple(hits), last if scanned < len(rows) else None)
 
     def current_state(self, card_id: str) -> State:
         with self._db() as db:

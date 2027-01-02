@@ -203,8 +203,7 @@ def test_search_pages_and_bounded_sparse_scan(own_store):
         data = envelope(run=f"batch{batch}")
         template = data["cards"][0]
         data["cards"] = [
-            {**template, "id": f"card{n}", "statement": f"Candidate {batch}-{n}"}
-            for n in range(75)
+            {**template, "id": f"card{n}", "statement": f"Candidate {batch}-{n}"} for n in range(75)
         ]
         ids.update(store.import_manifest(raw(data), reference_storage_approved=True))
     assert len(ids) == 225
