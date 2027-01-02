@@ -109,6 +109,12 @@ def test_reference_projection_uses_actual_existing_research_contract():
     )
     again = project_research_request(_parse(_manifest()), deadline=1800000000)
     assert request.model_dump() == again.model_dump()
+    assert request.query_version.startswith("ae1:") and len(request.query_version) == 68
+    changed = _manifest()
+    changed["cards"][0]["statement"] = "A revised synthetic candidate."
+    revision = project_research_request(_parse(changed), deadline=1800000000)
+    assert revision.query_version != request.query_version
+    assert revision.sources == request.sources
 
 
 def test_projection_remains_partial_in_existing_private_dossier(tmp_path):
@@ -143,6 +149,7 @@ def test_projection_remains_partial_in_existing_private_dossier(tmp_path):
         "reversed_time",
         "retrieved_in_future",
         "credential_url",
+        "private_host",
         "wrong_source_id",
         "wrong_version_kind",
         "duplicate_card",
@@ -166,8 +173,15 @@ def test_invalid_candidate_manifest_rejected(case):
         payload["cards"][0]["evidence"][0]["end_ms"] = 1000
     elif case == "retrieved_in_future":
         payload["sources"][0]["retrieved_at"] = "2027-01-02T10:46Z"
-    elif case == "credential_url":
-        payload["sources"][2]["url"] = WEB_URL + "?token=private-placeholder"
+    elif case in ("credential_url", "private_host"):
+        url = (
+            WEB_URL + "?token=private-placeholder"
+            if case == "credential_url"
+            else "https://127.0.0.1/guide"
+        )
+        key = "web:" + hashlib.sha256(url.encode()).hexdigest()
+        payload["sources"][2].update(url=url, key=key)
+        payload["cards"][0]["evidence"][2]["source_key"] = key
     elif case == "wrong_source_id":
         payload["sources"][0]["url"] = "https://www.youtube.com/watch?v=AbCdEf99999"
     elif case == "wrong_version_kind":
@@ -181,7 +195,9 @@ def test_invalid_candidate_manifest_rejected(case):
 
 def test_json_size_duplicate_fields_and_mutated_model_fail_closed():
     raw = json.dumps(_manifest()).encode()
-    dup = raw.replace(b'"schema_version":', b'"schema_version":"agent-evidence-v1","schema_version":', 1)
+    dup = raw.replace(
+        b'"schema_version":', b'"schema_version":"agent-evidence-v1","schema_version":', 1
+    )
     with pytest.raises(ValueError):
         parse_agent_manifest(dup)
     with pytest.raises(ValueError):
