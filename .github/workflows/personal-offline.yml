@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
   push:
     branches:
-      - review/kf-r36-agent-manifest-local-store-20270102
+      - review/kf-r37-local-reference-search-20270102
 
 permissions:
   contents: read
@@ -34,7 +34,7 @@ jobs:
             workflow_dispatch|push) ;;
             *) exit 1 ;;
           esac
-          test "${GITHUB_REF:-}" = refs/heads/review/kf-r36-agent-manifest-local-store-20270102
+          test "${GITHUB_REF:-}" = refs/heads/review/kf-r37-local-reference-search-20270102
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
 
           swap_dir=

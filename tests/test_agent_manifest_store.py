@@ -157,3 +157,84 @@ def test_existing_unrelated_db_untouched(tmp_path):
         LocalManifestStore(path)
     with sqlite3.connect(path) as db:
         assert db.execute("SELECT name FROM sqlite_master").fetchall() == [("unrelated",)]
+
+
+def test_search_reference_corpus_and_topic_filters(own_store):
+    store, _ = own_store
+    payload = envelope()
+    payload["sources"][0]["title"] = "Тестовая библиотека"
+    payload["topic"] = "Инструменты"
+    first = store.import_manifest(raw(payload), reference_storage_approved=True)[0]
+    other = envelope(run="r2")
+    other["sources"] = payload["sources"]
+    other["topic"] = "Методы"
+    other["cards"][0]["statement"] = "Other synthetic example."
+    second = store.import_manifest(raw(other), reference_storage_approved=True)[0]
+    store.review(first, decision="supported")
+    hits = store.search(query="БИБЛИОТЕКА", topic="инструменты").hits
+    assert [hit.card_id for hit in hits] == [first]
+    assert hits[0].state == "supported"
+    assert hits[0].title == "Тестовая библиотека"
+    assert hits[0].source_keys == ("github:example/example",)
+    assert {hit.card_id for hit in store.search(query="github:example").hits} == {first, second}
+    assert [hit.card_id for hit in store.search(query="Other synthetic").hits] == [second]
+    assert not store.search(query="missing").hits
+
+
+def test_search_never_returns_rejected_stale_or_withdrawn_evidence(own_store):
+    store, _ = own_store
+    payload = envelope()
+    original = store.import_manifest(raw(payload), reference_storage_approved=True)[0]
+    store.review(original, decision="rejected")
+    assert not store.search(query="Synthetic").hits
+    updated = envelope(run="r2", retrieved="2027-01-02T00:02Z", revision="b" * 40)
+    next_id = store.import_manifest(raw(updated), reference_storage_approved=True)[0]
+    assert [hit.card_id for hit in store.search().hits] == [next_id]
+    assert store.current_state(original) == "stale"
+    store.withdraw("github:example/example")
+    assert not store.search().hits
+    assert store.review_history(original) == ["rejected"]
+
+
+def test_search_pages_and_bounded_sparse_scan(own_store):
+    store, _ = own_store
+    ids = set()
+    for batch in range(3):
+        data = envelope(run=f"batch{batch}")
+        template = data["cards"][0]
+        data["cards"] = [
+            {**template, "id": f"card{n}", "statement": f"Candidate {batch}-{n}"}
+            for n in range(75)
+        ]
+        ids.update(store.import_manifest(raw(data), reference_storage_approved=True))
+    assert len(ids) == 225
+    found = []
+    cursor = ""
+    for _ in range(10):
+        page = store.search(limit=30, after_card_id=cursor)
+        found.extend(hit.card_id for hit in page.hits)
+        if page.next_cursor is None:
+            break
+        cursor = page.next_cursor
+    assert found == sorted(ids)
+    empty = store.search(query="missing")
+    assert not empty.hits
+    assert empty.next_cursor == sorted(ids)[199]
+    assert store.search(query="missing", after_card_id=empty.next_cursor).next_cursor is None
+
+
+@pytest.mark.parametrize(
+    "kwargs",
+    [
+        {"limit": 0},
+        {"limit": 101},
+        {"limit": True},
+        {"query": "x" * 301},
+        {"topic": ""},
+        {"after_card_id": "not-a-card"},
+    ],
+)
+def test_search_rejects_unbounded_parameters(own_store, kwargs):
+    store, _ = own_store
+    with pytest.raises(ValueError):
+        store.search(**kwargs)
