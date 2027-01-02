@@ -41,6 +41,7 @@ class SearchPage:
     hits: tuple[SearchHit, ...]
     next_cursor: str | None
 
+
 _SCHEMA = """
 CREATE TABLE sources (
     source_key TEXT PRIMARY KEY, current_observation TEXT NOT NULL,
