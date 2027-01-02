@@ -23,6 +23,7 @@ from typing import Self
 from ..core.source_identity import positive_provider_id, public_username, telegram_source
 from .telegram_export import ImportedTelegramMessage, parse_public_channel_export
 
+MAX_INTAKE_SOURCES = 50_000
 MAX_INTAKE_MESSAGES = 50_000
 MAX_INTAKE_REVISIONS = 100_000
 MAX_TEXT_STORAGE_BYTES = 64 * 1024 * 1024
@@ -244,6 +245,15 @@ class TelegramIntakeStore:
             raise ValueError("Telegram intake source is fenced")
         return True
 
+    def _insert_source(self, authority: tuple[int, str, str], *, enabled: bool) -> None:
+        count = self._db.execute("SELECT COUNT(*) FROM telegram_sources").fetchone()[0]
+        if count >= MAX_INTAKE_SOURCES:
+            raise ValueError("Telegram intake capacity exceeded")
+        self._db.execute(
+            "INSERT INTO telegram_sources(channel_id,alias,approval_ref,enabled) VALUES (?,?,?,?)",
+            (*authority, int(enabled)),
+        )
+
     def fence_source(self, *, revoked: ApprovedTelegramSource) -> None:
         """Persist the operator's explicit revocation; no implicit re-enable or deletion."""
         if (
@@ -257,7 +267,11 @@ class TelegramIntakeStore:
             row = self._db.execute(
                 "SELECT alias,approval_ref FROM telegram_sources WHERE channel_id=?", (channel,)
             ).fetchone()
-            if row is None or tuple(row) != (alias, ref):
+            if row is None:
+                # A revocation issued before the first import must still deny a stale approval.
+                self._insert_source((channel, alias, ref), enabled=False)
+                return
+            if tuple(row) != (alias, ref):
                 raise ValueError("Telegram intake revocation does not match stored source")
             self._db.execute("UPDATE telegram_sources SET enabled=0 WHERE channel_id=?", (channel,))
             self._db.execute(
@@ -286,10 +300,7 @@ class TelegramIntakeStore:
             self._db.execute("BEGIN IMMEDIATE")
             known = self._known_source(authority)
             if not known and records:
-                self._db.execute(
-                    "INSERT INTO telegram_sources(channel_id,alias,approval_ref) VALUES (?,?,?)",
-                    authority,
-                )
+                self._insert_source(authority, enabled=True)
             messages, revisions, text_bytes = self._capacity()
             for record in records:
                 message_id = int(record.identity.provider_id.split(":")[1])

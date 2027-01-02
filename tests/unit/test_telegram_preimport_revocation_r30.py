@@ -51,5 +51,7 @@ def test_source_cap_includes_preimport_tombstones(tmp_path, monkeypatch):
         with pytest.raises(ValueError, match="intake capacity"):
             intake.fence_source(revoked=replace(second, allow_offline_text=False))
         with pytest.raises(ValueError, match="intake capacity"):
-            intake.import_public_export(_export(MESSAGE, channel=second.channel_id), approval=second)
+            intake.import_public_export(
+                _export(MESSAGE, channel=second.channel_id), approval=second
+            )
         assert intake.status(approval=second).ready == 0
