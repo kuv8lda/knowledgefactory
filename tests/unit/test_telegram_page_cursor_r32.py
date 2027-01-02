@@ -52,9 +52,7 @@ def sidecar(tmp_path):
             ),
             approval=APPROVED,
         )
-        intake.import_public_export(
-            _export(_source(7, "A different revision.")), approval=APPROVED
-        )
+        intake.import_public_export(_export(_source(7, "A different revision.")), approval=APPROVED)
     return path
 
 
@@ -93,7 +91,9 @@ def test_settled_receipt_pages_survive_reopen(sidecar):
             claim = processor.claim(approval=APPROVED, owner="review", now=now)
             assert claim is not None
             expected.append(
-                processor.process(approval=APPROVED, claim=claim, reply=_reply(claim.source), now=now)
+                processor.process(
+                    approval=APPROVED, claim=claim, reply=_reply(claim.source), now=now
+                )
             )
         assert processor.claim(approval=APPROVED, owner="review", now=103) is None
     with TelegramIntakeStore(sidecar) as intake:
@@ -103,9 +103,7 @@ def test_settled_receipt_pages_survive_reopen(sidecar):
         assert len(page) == 1
         assert page[0][0].identity.provider_id == "987654321:9"
         assert page[0][1] == expected[1]
-        assert processor.receipts(
-            approval=APPROVED, limit=1, after_message_id=9
-        ) == (expected[2],)
+        assert processor.receipts(approval=APPROVED, limit=1, after_message_id=9) == (expected[2],)
         assert processor.receipts(approval=APPROVED, after_message_id=20) == ()
         assert intake._db.total_changes == before
 

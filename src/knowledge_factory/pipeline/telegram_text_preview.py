@@ -199,11 +199,14 @@ def preview_ready_texts(
     approval: ApprovedTelegramSource,
     replies: dict[str, ScriptedTextReply],
     limit: int = MAX_PREVIEW_SOURCES,
+    after_message_id: int = 0,
 ) -> tuple[TextPreview, ...]:
-    """Run existing validation on a bounded authorized page with scripted replies only."""
+    """Run existing validation on one bounded authorized message-ID page."""
     if type(limit) is not int or not 1 <= limit <= MAX_PREVIEW_SOURCES:
         raise ValueError("Telegram text preview limit exceeded")
-    sources = intake.ready_sources(approval=approval, limit=limit)
+    sources = intake.ready_sources(
+        approval=approval, limit=limit, after_message_id=after_message_id
+    )
     keys = {source.identity.stable_key for source in sources}
     if not isinstance(replies, dict) or set(replies) - keys:
         raise ValueError("scripted reply outside authorized ready page")

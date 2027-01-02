@@ -19,6 +19,7 @@ from ..ingest.telegram_intake import (
     ApprovedTelegramSource,
     TelegramIntakeStore,
     _approved,
+    _read_cursor,
     _ready_record,
 )
 from .telegram_text_preview import (
@@ -313,19 +314,29 @@ class TelegramTextProcessor:
         return receipt
 
     def receipts(
-        self, *, approval: ApprovedTelegramSource, limit: int = 100
+        self, *, approval: ApprovedTelegramSource, limit: int = 100, after_message_id: int = 0
     ) -> tuple[TextProcessingReceipt, ...]:
         """Only currently eligible, authorized, integrity-checked local receipts."""
-        return tuple(receipt for _, receipt in self.receipt_sources(approval=approval, limit=limit))
+        return tuple(
+            receipt
+            for _, receipt in self.receipt_sources(
+                approval=approval, limit=limit, after_message_id=after_message_id
+            )
+        )
 
     def receipt_sources(
-        self, *, approval: ApprovedTelegramSource, limit: int = 100
+        self, *, approval: ApprovedTelegramSource, limit: int = 100, after_message_id: int = 0
     ) -> tuple[tuple[ImportedTelegramMessage, TextProcessingReceipt], ...]:
-        """Read current original source and receipt in one authorization snapshot."""
+        """Read ordered originals and receipts in one authorization snapshot.
+
+        Use the last source's message ID as the exclusive cursor for another
+        page of the approved channel. Each page rechecks current eligibility.
+        """
         authority = _approved(approval)
         channel, alias, ref = authority
         if type(limit) is not int or not 1 <= limit <= MAX_RECEIPT_PAGE:
             raise ValueError("text processing receipt read limit exceeded")
+        cursor = _read_cursor(after_message_id)
         db = self.intake._db
         with db:
             db.execute("BEGIN")
@@ -339,11 +350,11 @@ class TelegramTextProcessor:
                     "JOIN telegram_revisions r ON r.channel_id=p.channel_id "
                     "AND r.message_id=p.message_id AND r.sha256=p.revision_sha256 "
                     "WHERE p.channel_id=? AND p.approval_ref=? AND p.version=? "
-                    "AND p.state='settled' AND m.state='ready' AND "
+                    "AND m.message_id>? AND p.state='settled' AND m.state='ready' AND "
                     "(SELECT COUNT(*) FROM telegram_revisions x "
                     " WHERE x.channel_id=m.channel_id AND x.message_id=m.message_id)=1 "
                     "ORDER BY m.message_id LIMIT ?",
-                    (channel, ref, PROCESSING_VERSION, limit),
+                    (channel, ref, PROCESSING_VERSION, cursor, limit),
                 )
                 for source in [_ready_record(row, channel, alias)]
             )

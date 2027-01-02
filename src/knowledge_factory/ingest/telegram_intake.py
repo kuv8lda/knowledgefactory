@@ -139,6 +139,12 @@ def _approved(value: ApprovedTelegramSource) -> tuple[int, str, str]:
     return _identity_fields(value)
 
 
+def _read_cursor(value: int) -> int:
+    if type(value) is not int or not 0 <= value <= 2**63 - 1:
+        raise ValueError("invalid Telegram message cursor")
+    return value
+
+
 def _ready_record(row: sqlite3.Row, channel: int, alias: str) -> ImportedTelegramMessage:
     text = row["text"]
     if hashlib.sha256(text.encode("utf-8")).hexdigest() != row["sha256"]:
@@ -381,12 +387,18 @@ class TelegramIntakeStore:
             return IntakeStatus(int(row[0]), int(row[1]), int(revisions))
 
     def ready_sources(
-        self, *, approval: ApprovedTelegramSource, limit: int = 100
+        self, *, approval: ApprovedTelegramSource, limit: int = 100, after_message_id: int = 0
     ) -> tuple[ImportedTelegramMessage, ...]:
-        """Bounded, non-consuming read; not an external processing or delivery lease."""
+        """Bounded, non-consuming read ordered by message ID.
+
+        The exclusive cursor is scoped to the approved channel. Each page is
+        a fresh snapshot; restart from zero to include newly imported older IDs.
+        This is not an external processing or delivery lease.
+        """
         authority = _approved(approval)
         if type(limit) is not int or not 1 <= limit <= MAX_READY_PAGE:
             raise ValueError("Telegram intake read limit exceeded")
+        cursor = _read_cursor(after_message_id)
         with self._db:
             self._db.execute("BEGIN")
             if not self._known_source(authority):
@@ -396,11 +408,11 @@ class TelegramIntakeStore:
             for row in self._db.execute(
                 "SELECT m.message_id,m.published_at,r.sha256,r.text FROM telegram_messages m "
                 "JOIN telegram_revisions r USING(channel_id,message_id) "
-                "WHERE m.channel_id=? AND m.state='ready' AND "
+                "WHERE m.channel_id=? AND m.message_id>? AND m.state='ready' AND "
                 "(SELECT COUNT(*) FROM telegram_revisions x "
                 " WHERE x.channel_id=m.channel_id AND x.message_id=m.message_id)=1 "
                 "ORDER BY m.message_id LIMIT ?",
-                (channel, limit),
+                (channel, cursor, limit),
             ):
                 records.append(_ready_record(row, channel, alias))
             return tuple(records)
